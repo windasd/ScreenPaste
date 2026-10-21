@@ -1138,6 +1138,13 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
 
+        if (e.ClickCount >= 2 && hit is TextBox text)
+        {
+            ReopenText(text);   // a double-click on text types it again
+            e.Handled = true;
+            return;
+        }
+
         Select(hit);
         var tt = EnsureTranslate(hit);
         _moveDragging = true;
@@ -1461,7 +1468,9 @@ public partial class CaptureOverlayWindow : Window
 
         if (discardIfEmpty && string.IsNullOrWhiteSpace(box.Text))
         {
+            int index = TextHost.Children.IndexOf(box);
             TextHost.Children.Remove(box);
+            RecordReopenedText(box, removedAt: index);   // an emptied old text: undo brings it back
         }
         else
         {
@@ -1473,9 +1482,10 @@ public partial class CaptureOverlayWindow : Window
             box.Background = Brushes.Transparent;
             box.CaretBrush = Brushes.Transparent;
 
-            _history.Push(
-                undo: () => TextHost.Children.Remove(box),
-                redo: () => { if (!TextHost.Children.Contains(box)) TextHost.Children.Add(box); });
+            if (!RecordReopenedText(box, removedAt: null))
+                _history.Push(
+                    undo: () => TextHost.Children.Remove(box),
+                    redo: () => { if (!TextHost.Children.Contains(box)) TextHost.Children.Add(box); });
         }
 
         // Re-arm click-to-place for the next text (if still on the text tool).
