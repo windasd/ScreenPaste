@@ -78,6 +78,10 @@
                  never tunnels through EditLayer's annotation-grab handlers. -->
             <Canvas x:Name="MagnifySourceHandleLayer" Visibility="Collapsed"/>
 
+            <!-- Handles of the selected annotation: 8 around a shape, blur, pasted image or
+                 number marker, one on each point of a line. Out here for the same reasons. -->
+            <Canvas x:Name="AnnotationHandleLayer" Visibility="Collapsed"/>
+
             <!-- Pixel magnifier + colour readout: follows the cursor while framing the
                  region and while dragging the resize handles / moving the region. -->
             <StackPanel x:Name="Magnifier" Visibility="Collapsed" IsHitTestVisible="False">

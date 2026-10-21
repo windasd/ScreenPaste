@@ -1300,6 +1300,7 @@ public partial class CaptureOverlayWindow : Window
         }
 
         LayoutMagnifySourceHandles();
+        LayoutAnnotationHandles();
 
         var b = AnnotationBounds(_selected);
         b.Inflate(3, 3);
@@ -1316,6 +1317,7 @@ public partial class CaptureOverlayWindow : Window
         _selected = null;
         if (_selectionBox != null) _selectionBox.Visibility = Visibility.Collapsed;
         MagnifySourceHandleLayer.Visibility = Visibility.Collapsed;
+        AnnotationHandleLayer.Visibility = Visibility.Collapsed;
         if (!had) return;
         _history.Seal();
         RefreshOptions();   // the tool's options again

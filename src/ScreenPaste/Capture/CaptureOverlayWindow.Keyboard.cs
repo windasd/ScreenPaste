@@ -114,7 +114,7 @@ public partial class CaptureOverlayWindow
         DropDownOpen = _fontCombo?.IsDropDownOpen == true,   // built with the toolbar
         LoupeVisible = Magnifier.Visibility == Visibility.Visible,
         HasSelection = _selected != null,
-        FramedSourceDragging = _magnifySourceDrag != null || _magnifySourceResize != null,
+        FramedSourceDragging = _magnifySourceDrag != null || _magnifySourceResize != null || _handleTarget != null,
         Dragging = Mouse.LeftButton == MouseButtonState.Pressed,
         HasDetectedArea = _phase == Phase.Selecting && _detectRect != null,
         Tool = EditingTool,   // Tab and the like act on a selected annotation's kind
@@ -163,7 +163,9 @@ public partial class CaptureOverlayWindow
             case OverlayCommand.GrowRegion:
             case OverlayCommand.ShrinkRegion: NudgeRegion(ctx.Key, ctx.Modifiers); return true;
             case OverlayCommand.CommitText: CommitActiveText(discardIfEmpty: true); return true;
-            case OverlayCommand.CancelFramedDrag: CancelMagnifySourceDrag(); return true;
+            case OverlayCommand.CancelFramedDrag:
+                if (!CancelAnnotationHandleDrag()) CancelMagnifySourceDrag();
+                return true;
             case OverlayCommand.Deselect: Deselect(); return true;
             case OverlayCommand.ConfirmClose: ConfirmCancel(); return true;
             case OverlayCommand.Close: Cancel(); return true;
