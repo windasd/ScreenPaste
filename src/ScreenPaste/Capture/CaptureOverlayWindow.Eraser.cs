@@ -38,9 +38,6 @@ public partial class CaptureOverlayWindow
 
     private void InitEraser()
     {
-        var range = PenSizeStep.RangeOf(ToolKind.Eraser)!.Value;
-        _eraserWidth = Math.Clamp(_settings.EraserWidth, range.Min, range.Max);
-
         EditLayer.PreviewMouseLeftButtonDown += Eraser_PreviewMouseDown;
         EditLayer.PreviewMouseMove += Eraser_PreviewMouseMove;
         EditLayer.PreviewMouseLeftButtonUp += Eraser_PreviewMouseUp;

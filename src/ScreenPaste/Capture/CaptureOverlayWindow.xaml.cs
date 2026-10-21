@@ -40,8 +40,8 @@ public partial class CaptureOverlayWindow : Window
     private Point _blurStart;
     private Rectangle? _blurPreview;
 
-    // Per-tool brush settings (loaded from AppSettings, saved back on close)
-    private double _penWidth, _penOpacity, _hlWidth, _hlOpacity, _blurStrength;
+    // Per-tool brush settings (loaded from AppSettings, saved back on close: Defaults.cs)
+    private double _penWidth, _penOpacity, _hlWidth, _hlOpacity;
     private Color _penColor, _hlColor;
 
     // Text-tool settings + state
@@ -110,36 +110,8 @@ public partial class CaptureOverlayWindow : Window
 
         InitializeComponent();
 
-        _penWidth = settings.PenWidth;
-        _penOpacity = settings.PenOpacity;
-        _penColor = ParseColor(settings.PenColor, Colors.Red);
-        _hlWidth = settings.HighlighterWidth;
-        _hlOpacity = settings.HighlighterOpacity;
-        _hlColor = ParseColor(settings.HighlighterColor, Colors.Yellow);
-        _blurKind = Enum.TryParse<BlurKind>(settings.BlurKind, out var bk) ? bk : BlurKind.Gaussian;
-        _blurStrength = settings.GaussianStrength;
-        _textFont = settings.TextFont;
-        _textSize = settings.TextSize;
-        _textColor = ParseColor(settings.TextColor, Colors.Red);
-        _textBold = settings.TextBold;
-        _textItalic = settings.TextItalic;
-        _textStrike = settings.TextStrikethrough;
-        _shapeKind = Enum.TryParse<ShapeKind>(settings.ShapeKind, out var sk) ? sk : ShapeKind.Rectangle;
-        _shapeFilled = settings.ShapeFilled;
-        _shapeColor = ParseColor(settings.ShapeColor, Colors.Red);
-        _shapeWidth = settings.ShapeWidth;
-        _lineColor = ParseColor(settings.LineColor, Colors.Red);
-        _lineWidth = settings.LineWidth;
-        _lineArrowStart = settings.LineArrowStart;
-        _lineArrowEnd = settings.LineArrowEnd;
-        _magnifyShape = Enum.TryParse<ShapeKind>(settings.MagnifyShape, out var mk) ? mk : ShapeKind.RoundedRectangle;
-        _magnifyZoom = Math.Clamp(settings.MagnifyZoom, MagnifyEffects.MinZoom, MagnifyEffects.MaxZoom);
-        _magnifyBorderWidth = Math.Clamp(settings.MagnifyBorderWidth, 0, 12);
-        _magnifyBorderColor = ParseColor(settings.MagnifyBorderColor, Colors.Red);
-        _magnifyConnector = settings.MagnifyConnector;
-        _magnifyShadow = settings.MagnifyShadow;
-        _magnifySmooth = settings.MagnifySmooth;
-        _magnifyWithAnnotations = settings.MagnifyIncludeAnnotations;
+        _startDefaults = ToolDefaults.From(settings);
+        ApplyDefaults(_startDefaults);
 
         foreach (var hex in settings.CustomColors)
         {
@@ -166,6 +138,7 @@ public partial class CaptureOverlayWindow : Window
         {
             _elements?.Cancel();
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            PersistSettings();   // however it closed: the next capture starts from here
         };
 
         // Tunneling handlers run before InkCanvas / InteractionLayer see the click:
@@ -363,8 +336,8 @@ public partial class CaptureOverlayWindow : Window
         _blurOptionsPanel.Children.Add(MakeBlurKindButton(Loc.T("lbl.gaussian"), BlurKind.Gaussian));
         _blurOptionsPanel.Children.Add(MakeBlurKindButton(Loc.T("lbl.mosaic"), BlurKind.Mosaic));
         _blurOptionsPanel.Children.Add(Label(Loc.T("lbl.blurStrength")));
-        _blurSlider = new Slider { Minimum = 2, Maximum = 40, Width = 130, VerticalAlignment = VerticalAlignment.Center, Value = _blurStrength };
-        _blurSlider.ValueChanged += (_, e) => _blurStrength = e.NewValue;
+        _blurSlider = new Slider { Minimum = 2, Maximum = 40, Width = 130, VerticalAlignment = VerticalAlignment.Center, Value = BlurStrength };
+        _blurSlider.ValueChanged += (_, e) => BlurStrength = e.NewValue;
         _blurOptionsPanel.Children.Add(_blurSlider);
         _blurOptionsPanel.Children.Add(ValueReadout(_blurSlider, v => v.ToString("0")));
         ToolbarStack.Children.Add(_blurOptionsPanel);
@@ -980,7 +953,7 @@ public partial class CaptureOverlayWindow : Window
     /// composite beneath it, not the raw screenshot, so it stays valid wherever it is dragged.</summary>
     private FrameworkElement CreateBlur(Rect rel)
     {
-        var visual = BlurEffects.Create(_blurKind, rel, _blurStrength);
+        var visual = BlurEffects.Create(_blurKind, rel, BlurStrength);
         BlurHost.Children.Add(visual);
         return visual;
     }
@@ -1596,11 +1569,5 @@ public partial class CaptureOverlayWindow : Window
     private static Rect MakeRect(Point a, Point b) =>
         new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 
-    private static Color ParseColor(string hex, Color fallback)
-    {
-        try { return (Color)ColorConverter.ConvertFromString(hex); }
-        catch { return fallback; }
-    }
-
-    private static string ToHex(Color c) => $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
+    private static string ToHex(Color c) => ToolDefaults.Hex(c);
 }

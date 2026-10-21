@@ -58,7 +58,6 @@ public partial class CaptureOverlayWindow
 
         // Registered before the main code-behind's EditLayer handlers, so each of these can
         // claim a press first: the eraser, an open line strip, a Ctrl+drag copy.
-        InitNumber();
         InitEraser();
         InitLineStrip();
         InitClone();
@@ -133,6 +132,7 @@ public partial class CaptureOverlayWindow
     private void SelectBlurKind(BlurKind kind)
     {
         _blurKind = kind;
+        _blurSlider.Value = BlurStrength;   // each kind keeps its own strength
         foreach (var b in _blurKindButtons)
         {
             bool active = (BlurKind)b.Tag! == kind;

@@ -23,12 +23,6 @@ public partial class CaptureOverlayWindow
     private StackPanel _numberOptionsPanel = null!;
     private TextBlock? _nextNumberText;              // built with the toolbar
 
-    private void InitNumber()
-    {
-        var range = PenSizeStep.RangeOf(ToolKind.Number)!.Value;
-        _numberSize = Math.Clamp(_settings.NumberSize, range.Min, range.Max);
-    }
-
     /// <summary>The toolbar button: the glyph comes from a text font, not the icon font.</summary>
     private Button MakeNumberToolButton()
     {

@@ -167,9 +167,10 @@ public partial class CaptureOverlayWindow
         return true;
     }
 
-    /// <summary>The output went out: remember the snip, keep the settings and leave. The
-    /// overlay leaves even when remembering fails, since the image is already copied, saved or
-    /// printed; the failure still reaches App's safety net, which logs it.</summary>
+    /// <summary>The output went out: remember the snip and leave (closing keeps the tools'
+    /// settings, <see cref="PersistSettings"/>). The overlay leaves even when remembering fails,
+    /// since the image is already copied, saved or printed; the failure still reaches App's
+    /// safety net, which logs it.</summary>
     private void Leave(BitmapSource output)
     {
         try
@@ -178,7 +179,6 @@ public partial class CaptureOverlayWindow
         }
         finally
         {
-            PersistSettings();
             Close();
         }
     }
@@ -284,44 +284,6 @@ public partial class CaptureOverlayWindow
     }
 
     private void Cancel() => Close();
-
-    private void PersistSettings()
-    {
-        _settings.PenWidth = _penWidth;
-        _settings.PenOpacity = _penOpacity;
-        _settings.PenColor = ToHex(_penColor);
-        _settings.HighlighterWidth = _hlWidth;
-        _settings.HighlighterOpacity = _hlOpacity;
-        _settings.HighlighterColor = ToHex(_hlColor);
-        _settings.BlurKind = _blurKind.ToString();
-        _settings.GaussianStrength = _blurStrength;
-        _settings.TextFont = _textFont;
-        _settings.TextSize = _textSize;
-        _settings.TextColor = ToHex(_textColor);
-        _settings.TextBold = _textBold;
-        _settings.TextItalic = _textItalic;
-        _settings.TextStrikethrough = _textStrike;
-        _settings.ShapeKind = _shapeKind.ToString();
-        _settings.ShapeFilled = _shapeFilled;
-        _settings.ShapeColor = ToHex(_shapeColor);
-        _settings.ShapeWidth = _shapeWidth;
-        _settings.NumberSize = _numberSize;
-        _settings.EraserWidth = _eraserWidth;
-        _settings.LineWidth = _lineWidth;
-        _settings.LineColor = ToHex(_lineColor);
-        _settings.LineArrowStart = _lineArrowStart;
-        _settings.LineArrowEnd = _lineArrowEnd;
-        _settings.MagnifyShape = _magnifyShape.ToString();
-        _settings.MagnifyZoom = _magnifyZoom;
-        _settings.MagnifyBorderWidth = _magnifyBorderWidth;
-        _settings.MagnifyBorderColor = ToHex(_magnifyBorderColor);
-        _settings.MagnifyConnector = _magnifyConnector;
-        _settings.MagnifyShadow = _magnifyShadow;
-        _settings.MagnifySmooth = _magnifySmooth;
-        _settings.MagnifyIncludeAnnotations = _magnifyWithAnnotations;
-        _settings.CustomColors = _customColors.Select(ToHex).ToList();
-        _settings.Save();
-    }
 
     /// <summary>The chosen region in RootCanvas space (overlay-local physical px).</summary>
     private Rect RegionOnCanvas() => new(_selection.X, _selection.Y, _selection.Width, _selection.Height);
