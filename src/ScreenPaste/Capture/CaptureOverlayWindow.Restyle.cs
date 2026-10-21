@@ -29,7 +29,9 @@ public partial class CaptureOverlayWindow
 
     private void InitRestyle()
     {
-        // A slider drag, a held key or a run of wheel notches ends here as one undo step.
+        // A slider drag, a held key or a run of wheel notches is one undo step: it ends with the
+        // button or key let go, or a new press (a slider grabbed after wheel notches).
+        PreviewMouseDown += (_, _) => _history.Seal();
         PreviewMouseUp += (_, _) => _history.Seal();
         PreviewKeyUp += (_, _) => _history.Seal();
         // Undo and redo may have restyled the selected annotation, or swapped it.

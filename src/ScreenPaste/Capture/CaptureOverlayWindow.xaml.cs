@@ -1474,14 +1474,7 @@ public partial class CaptureOverlayWindow : Window
         }
         else
         {
-            // Turn the edit box into a non-interactive label that composites cleanly.
-            box.IsReadOnly = true;
-            box.IsHitTestVisible = false;
-            box.Focusable = false;
-            box.BorderThickness = new Thickness(0);
-            box.Background = Brushes.Transparent;
-            box.CaretBrush = Brushes.Transparent;
-
+            BakeText(box);
             if (!RecordReopenedText(box, removedAt: null))
                 _history.Push(
                     undo: () => TextHost.Children.Remove(box),
@@ -1490,6 +1483,18 @@ public partial class CaptureOverlayWindow : Window
 
         // Re-arm click-to-place for the next text (if still on the text tool).
         InteractionLayer.IsHitTestVisible = _tool is ToolKind.Text or ToolKind.Blur or ToolKind.Magnify;
+        RefreshOptions();   // the tool's own options again, not those of a text typed over
+    }
+
+    /// <summary>Turn the edit box into a non-interactive label that composites cleanly.</summary>
+    private static void BakeText(TextBox box)
+    {
+        box.IsReadOnly = true;
+        box.IsHitTestVisible = false;
+        box.Focusable = false;
+        box.BorderThickness = new Thickness(0);
+        box.Background = Brushes.Transparent;
+        box.CaretBrush = Brushes.Transparent;
     }
 
     // ---------------------------------------------------------- history ---

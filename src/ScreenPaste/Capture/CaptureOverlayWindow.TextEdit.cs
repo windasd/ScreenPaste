@@ -29,6 +29,10 @@ public partial class CaptureOverlayWindow
         box.Focusable = true;
         box.BorderThickness = new Thickness(1);
         box.ClearValue(TextBoxBase.CaretBrushProperty);
+        // As a new box has them: a copy of a text (Ctrl+Shift+V, Ctrl+drag) was made without.
+        InputMethod.SetIsInputMethodEnabled(box, true);
+        box.PreviewMouseDown -= TextBox_PreviewMiddleDown;
+        box.PreviewMouseDown += TextBox_PreviewMiddleDown;
         InteractionLayer.IsHitTestVisible = false;   // the box takes the clicks, as a new one does
         RefreshOptions();                            // the text options, holding its look
 
@@ -56,6 +60,7 @@ public partial class CaptureOverlayWindow
             _history.Push(
                 undo: () =>
                 {
+                    BakeText(box);   // it left the capture while being typed
                     Show(before.Text, before.Style);
                     if (!TextHost.Children.Contains(box)) TextHost.Children.Insert(Math.Clamp(index, 0, TextHost.Children.Count), box);
                 },
