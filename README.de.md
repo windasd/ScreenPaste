@@ -28,6 +28,7 @@ Nach der Aufnahme erscheint neben dem Cursor eine **Symbol-Werkzeugleiste** (ver
 - **Weichzeichnen** — Gaußscher Weichzeichner / Mosaik, Stärke einstellbar; liegt über allen Anmerkungen und verdeckt damit auch Striche und Formen darunter, und lässt sich frei verschieben (der Bereich tastet danach die neue Stelle ab); die Art (Gauß / Mosaik) hat einen in den Einstellungen wählbaren Standard, und ein Wechsel in der Werkzeugleiste wird für das nächste Mal gemerkt
 - **Lupe** — den zu vergrößernden Bereich aufziehen; die vergrößerte Ansicht wird direkt daneben platziert: Rechteck / abgerundet / Kreis, einstellbarer Zoom (1,2–10×), Rahmenstärke und -farbe, Verbindungslinie, Schatten, Glätten (aus zeigt das harte Pixelraster) sowie die Wahl, ob andere Anmerkungen mit vergrößert werden; die Ansicht **und der Rahmen des Quellbereichs lassen sich jederzeit verschieben** — den Rahmen zu verschieben ändert das Vergrößerte, die Verbindungslinie richtet sich neu aus; eine ausgewählte Lupe zeigt **8 Anfasser am Rahmen zum Ändern der Größe** (die vergrößerte Ansicht skaliert mit), das Mausrad ändert den Zoom
 - **Direktes Auswählen / Verschieben** — fahren Sie über eine platzierte Anmerkung und **ziehen Sie sie direkt**; `Entf` löscht sie; Verschieben und Löschen sind rückgängig machbar
+- **Anmerkungen nachträglich bearbeiten** — eine ausgewählte Anmerkung zeigt ihre eigenen Optionen in der Werkzeugleiste (Farbe, Stärke, Schriftart und -größe, Art der Form, Umriss / Füllung, Pfeilspitzen, Art und Stärke des Weichzeichners, Zoom und Rahmen der Lupe …), und Änderungen daran wirken direkt auf sie; Anfasser ändern die Größe von Formen, Weichzeichnern, eingefügten Bildern und Nummernmarken, die Enden einer Linie und die Ecken eines Linienzugs lassen sich ziehen, und ein Doppelklick auf einen Text öffnet ihn erneut zur Eingabe. Jede Bearbeitung ist rückgängig machbar
 - **Farbwähler** — Hex-Eingabe, RGB und Deckkraft (transluzente Farben werden über einem Schachbrett angezeigt); eigene Farben werden sitzungsübergreifend gespeichert, Rechtsklick auf ein Farbfeld entfernt es
 - **Rückgängig / Wiederholen** — per Schaltfläche und Tastenkürzel; jeder Schieberegler zeigt den aktuellen Wert an
 
@@ -51,7 +52,7 @@ Nach der Aufnahme erscheint neben dem Cursor eine **Symbol-Werkzeugleiste** (ver
 - Globale Hotkeys (**F1** Aufnahme, **Strg+F1** aufnehmen und kopieren, **Umschalt+F1** benutzerdefinierte Aufnahme, **F2** Aufzeichnung, **F3** einfügen / Bild zurückholen, **Umschalt+F3** angeheftete Bilder aus-/einblenden, alle konfigurierbar) und Start über das **Infobereich**-Symbol
 - **Mehrsprachig**: 繁體中文 / English / 日本語 / 한국어 / Français / Deutsch / Español (folgt standardmäßig dem System)
 - **Hell / Dunkel / System**-Design, moderne abgerundete Oberfläche und dunkle Titelleisten
-- Zentrales **Einstellungsfenster**: Sprache, Hotkeys, Design, Autostart, Speicherordner, Anmerkungs-Standards (Weichzeichner-Typ), Aufnahmeformat / Bildrate (Hotkey-Felder werden durch einfaches Drücken der Kombination gesetzt; auch jede Taste der Aufnahme und der angehefteten Bilder lässt sich neu belegen)
+- Zentrales **Einstellungsfenster**: Sprache, Hotkeys, Design, Autostart, Speicherordner, Werkzeug-Standards (Größen, Stärken und Farben jedes Werkzeugs, Zoom der Lupe …), Aufnahmeformat / Bildrate (Hotkey-Felder werden durch einfaches Drücken der Kombination gesetzt; auch jede Taste der Aufnahme und der angehefteten Bilder lässt sich neu belegen)
 - Optionaler **Autostart mit Windows**
 - **Auto-Update**: prüft über GitHub Releases auf neue Versionen (in den Einstellungen umschaltbar, auch manuell); Download und Installation mit einem Klick
 
@@ -84,6 +85,8 @@ Die Kürzel folgen Snipaste, wo es dort eine Entsprechung gibt; die Tabellen zei
 > - `Esc` / `Strg+W` schließen ein angeheftetes Bild **wiederherstellbar**: `F3` holt es an seinen Platz zurück, solange sich die Zwischenablage seit dem letzten Einfügen nicht geändert hat. `Umschalt+Esc` **vernichtet** es endgültig.
 > - Das Mausrad zoomt ein angeheftetes Bild **um den Mauszeiger** (unter Einstellungen → „Angeheftete Bilder“ lässt sich die linke obere Ecke festhalten).
 > - Das Farbformat der Lupe (HEX → RGB → HSV) wechselt bei einem **kurzen Antippen von `Umschalt`** (allein gedrückt und losgelassen); `Umschalt`+Ziehen und `Umschalt`+Klick ändern es nicht mehr.
+> - Jede Aufnahme beginnt mit den **zuletzt verwendeten** Werkzeugeinstellungen (Größen, Stärken, Farben, Zoom der Lupe …), auch wenn die vorige Aufnahme mit `Esc` verlassen wurde; festlegen lassen sie sich auch unter Einstellungen → „Anmerkungs-Standards“ → „Werkzeug-Standards…“. Gaußscher Weichzeichner und Mosaik merken sich jeweils eine eigene Stärke.
+> - **Eine ausgewählte Anmerkung zeigt ihre eigenen Optionen** in der Werkzeugleiste; Änderungen daran wirken direkt auf sie, ebenso Mausrad, `1` / `2`, `[` / `]`, `Tab` und die Farbfelder. Die Wahl eines anderen Werkzeugs hebt die Auswahl auf.
 
 ### Global
 
@@ -136,14 +139,17 @@ Die Kürzel folgen Snipaste, wo es dort eine Entsprechung gibt; die Tabellen zei
 | `Strg+1` … `Strg+9`, `Strg+0` | Form, Linie / Pfeil, Marker, Textmarker, Weichzeichnen / Mosaik, Text, Nummernmarke, Lupe, Radierer, Bild einfügen |
 | `T` / `B` / `M` / `E` | Text / Marker / Weichzeichnen / Radierer |
 | `Strg+Tab` / `Strg+Umschalt+Tab` | Nächstes / vorheriges Werkzeug |
-| `Tab` | Variante des Werkzeugs wechseln: Rechteck → abgerundet → Ellipse, Linie ⇄ Pfeil, Gauß ⇄ Mosaik, Form der Lupe |
-| `1` / `2`, `[` / `]`, Mausrad | Dünner / dicker (beim Textwerkzeug die Schriftgröße) |
+| `Tab` | Variante des Werkzeugs (oder der ausgewählten Anmerkung) wechseln: Rechteck → abgerundet → Ellipse, Linie ⇄ Pfeil, Gauß ⇄ Mosaik, Form der Lupe |
+| `1` / `2`, `[` / `]`, Mausrad | Dünner / dicker (beim Textwerkzeug die Schriftgröße); bei ausgewählter Anmerkung deren Stärke oder Größe |
 | `Alt+C` | Farbe unter dem Mauszeiger aufnehmen |
 | `+` / `-` | Nummernmarke: nächste Nummer höher / niedriger |
-| Mausrad auf einem Farbfeld | Deckkraft des Werkzeugs ändern |
+| Mausrad auf einem Farbfeld | Deckkraft des Werkzeugs oder der ausgewählten Anmerkung ändern |
 | `Umschalt` + Ziehen beim Zeichnen | Quadratische Formen, Weichzeichner- und Lupenrahmen; gerade Stiftstriche; Linien in 45°-Schritten |
 | Klick (Linienwerkzeug) | Linienzug beginnen: jeder Klick fügt einen Punkt hinzu; Rechtsklick, `Esc`, `Eingabe` oder Doppelklick beendet ihn |
+| Anmerkung anklicken | Auswählen: die Werkzeugleiste zeigt ihre Optionen, Änderungen daran wirken direkt auf sie |
 | Anmerkung ziehen | Verschieben (`Umschalt`: nur auf einer Achse) |
+| Griff der ausgewählten Anmerkung ziehen | Größe einer Form, eines Weichzeichners, eines eingefügten Bilds oder einer Nummernmarke ändern (`Umschalt`: Seitenverhältnis beibehalten); Ende einer Linie oder Ecke eines Linienzugs verschieben (`Umschalt`: in 45°-Schritten) |
+| Doppelklick auf eine Textanmerkung | Text erneut bearbeiten |
 | `Strg` + Anmerkung ziehen | Eine Kopie herausziehen |
 | `Umschalt` + Mausrad | Ausgewähltes Rechteck / ausgewählte Ellipse skalieren |
 | Mausrad auf einer ausgewählten Lupe | Vergrößerung ändern |

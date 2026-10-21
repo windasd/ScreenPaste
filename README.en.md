@@ -28,6 +28,7 @@ After capturing, an **icon toolbar** pops up next to the cursor (draggable, and 
 - **Blur** — Gaussian blur / mosaic with adjustable strength; painted above every annotation, so a region hides the strokes and shapes under it, and it can be dragged to a new spot (it re-samples whatever it now covers); the type (Gaussian / mosaic) has a default you can set in Settings, and switching it on the toolbar is remembered for next time
 - **Magnifier** — drag to frame the area to enlarge and an enlarged view is placed next to it: rectangle / rounded / circle, with adjustable zoom (1.2–10×), border thickness and colour, connector, shadow, smoothing (off gives the hard pixel grid), and whether the enlarged content includes other annotations; both the view **and the framed source can be dragged at any time** — moving the frame changes what is enlarged and the connector re-aims itself; selecting a magnifier puts **8 resize handles on the framed source** (the enlarged view rescales with it), and the wheel re-zooms it
 - **Direct select / move** — hover any placed annotation and **drag it right away**; `Delete` removes it; moves and deletes are undoable
+- **Edit annotations after drawing them** — a selected annotation shows its own options on the toolbar (colour, width, font and size, shape kind, outline / fill, arrowheads, blur type and strength, the magnifier's zoom and border …) and changing them edits it; handles resize shapes, blurs, pasted images and number markers, a line's ends and corners can be dragged, and a double-click on text types it again. Every edit is undoable
 - **Color picker** — Hex input, RGB and opacity (translucent colors preview over a checkerboard); custom colors are remembered across sessions, right-click a swatch to remove it
 - **Undo / Redo** — via buttons and hotkeys; every slider shows a live numeric readout
 
@@ -51,7 +52,7 @@ After capturing, an **icon toolbar** pops up next to the cursor (draggable, and 
 - Global hotkeys (**F1** capture, **Ctrl+F1** capture and copy, **Shift+F1** custom snip, **F2** recording, **F3** paste / bring back a pin, **Shift+F3** hide / show pins, all configurable) and launch from the **system tray** icon
 - **Multiple languages**: Traditional Chinese / English / 日本語 / 한국어 / Français / Deutsch / Español (follows the system by default)
 - **Light / Dark / Follow system** theme, with a modern rounded UI and dark title bars
-- A centralized **Settings window**: language, hotkeys, theme, run at startup, save folder, annotation defaults (blur type), recording format / frame rate (hotkey fields are set by simply pressing the combination; every key of the capture and of pins can be rebound too)
+- A centralized **Settings window**: language, hotkeys, theme, run at startup, save folder, tool defaults (each tool's sizes, widths, colours, the magnifier's zoom …), recording format / frame rate (hotkey fields are set by simply pressing the combination; every key of the capture and of pins can be rebound too)
 - Optional **run automatically at startup**
 - **Auto-update**: checks for new versions via GitHub Releases (toggle in settings, or check manually); one click to download and install
 
@@ -84,6 +85,8 @@ The shortcuts follow Snipaste's wherever it has one; the tables list the default
 > - `Esc` / `Ctrl+W` close a pin **recoverably**: `F3`, pressed while the clipboard is unchanged since the last paste, brings it back where it was. `Shift+Esc` **destroys** it for good.
 > - The mouse wheel zooms a pin **around the cursor** (Settings → "Pins" can keep the top-left corner fixed instead).
 > - The loupe's colour format (HEX → RGB → HSV) switches on a **`Shift` tap**, pressed and released on its own, so `Shift`+drag and `Shift`+click no longer change it.
+> - Each capture starts with the tool settings (sizes, widths, colours, the magnifier's zoom …) **last used**, also when the capture was left with `Esc`; Settings → "Annotation defaults" → "Tool defaults…" sets them too. Gaussian blur and mosaic keep a strength each.
+> - **Selecting an annotation shows its own options** on the toolbar; changing them, or the wheel, `1` / `2`, `[` / `]`, `Tab` and the colour swatches, edits it. Picking another tool deselects it.
 
 ### Global
 
@@ -136,14 +139,17 @@ The shortcuts follow Snipaste's wherever it has one; the tables list the default
 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` | Shape, line / arrow, marker, highlighter, blur / mosaic, text, number, magnifier, eraser, sticker |
 | `T` / `B` / `M` / `E` | Text / marker / blur / eraser |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tool |
-| `Tab` | Switch the tool's variant: rectangle → rounded → ellipse, line ⇄ arrow, Gaussian ⇄ mosaic, the magnifier's shape |
-| `1` / `2`, `[` / `]`, mouse wheel | Thinner / thicker (font size with the text tool) |
+| `Tab` | Switch the tool's variant (or the selected annotation's): rectangle → rounded → ellipse, line ⇄ arrow, Gaussian ⇄ mosaic, the magnifier's shape |
+| `1` / `2`, `[` / `]`, mouse wheel | Thinner / thicker (font size with the text tool); with an annotation selected, its width or size |
 | `Alt+C` | Pick the colour under the cursor |
 | `+` / `-` | Number tool: next number up / down |
-| Wheel on a colour swatch | Step the tool's opacity |
+| Wheel on a colour swatch | Step the opacity of the tool, or of the selected annotation |
 | `Shift` + drag while drawing | Square shapes, blur and magnifier frames; straight pen strokes; lines at 45° |
 | Click (line tool) | Start a line strip: each click adds a point; right-click, `Esc`, `Enter` or a double-click finishes it |
+| Click an annotation | Select it: the toolbar shows its options, and changing them edits it |
 | Drag an annotation | Move it (`Shift`: along one axis) |
+| Drag a handle of the selected annotation | Resize a shape, blur, pasted image or number marker (`Shift`: keep its shape); move a line's end or a strip's corner (`Shift`: at 45°) |
+| Double-click a text annotation | Type it again |
 | `Ctrl` + drag an annotation | Drag a copy off it |
 | `Shift` + wheel | Scale the selected rectangle / ellipse |
 | Wheel on a selected magnifier | Change its zoom |

@@ -28,6 +28,7 @@ Après la capture, une **barre d'outils** apparaît près du curseur (déplaçab
 - **Flou** — flou gaussien / mosaïque, intensité réglable ; dessiné au-dessus de toutes les annotations, il masque donc les tracés et les formes en dessous, et se déplace par glisser (la zone ré-échantillonne ce qu'elle recouvre alors) ; le type (gaussien / mosaïque) a une valeur par défaut réglable dans les paramètres, et le changer dans la barre d’outils est mémorisé pour la fois suivante
 - **Loupe** — glissez pour cadrer la zone à agrandir : une vue agrandie se place juste à côté ; rectangle / arrondi / cercle, zoom réglable (1,2–10×), épaisseur et couleur de bordure, trait de liaison, ombre, lissage (désactivé, la grille de pixels reste nette) et inclusion ou non des autres annotations dans l'agrandissement ; la vue **et le cadre de la zone source se déplacent tous deux à tout moment** — déplacer le cadre change ce qui est agrandi et le trait de liaison se réoriente ; sélectionner une loupe fait apparaître **8 poignées de redimensionnement sur le cadre** (la vue agrandie suit selon le zoom), et la molette change le zoom
 - **Sélection / déplacement direct** — survolez n'importe quelle annotation posée et **déplacez-la directement** ; `Suppr` la supprime ; déplacements et suppressions sont annulables
+- **Annotations modifiables après coup** — une annotation sélectionnée affiche ses propres options dans la barre d'outils (couleur, épaisseur, police et taille, type de forme, contour / remplissage, pointes de flèche, type et intensité du flou, zoom et bordure de la loupe…), et les changer la modifie ; des poignées redimensionnent formes, flous, images collées et numéros, les extrémités d'une ligne et les angles d'une ligne brisée se déplacent par glisser, et un double-clic sur un texte permet de le ressaisir. Chaque modification est annulable
 - **Sélecteur de couleurs** — saisie Hex, RGB et opacité (les couleurs translucides s'affichent sur un damier) ; les couleurs personnalisées sont mémorisées d'une session à l'autre, clic droit sur une pastille pour la retirer
 - **Annuler / Rétablir** — par boutons et raccourcis ; chaque curseur affiche sa valeur en temps réel
 
@@ -51,7 +52,7 @@ Après la capture, une **barre d'outils** apparaît près du curseur (déplaçab
 - Raccourcis globaux (**F1** capture, **Ctrl+F1** capturer et copier, **Maj+F1** capture personnalisée, **F2** enregistrement, **F3** coller / rappeler une image, **Maj+F3** masquer / afficher les images épinglées, tous configurables) et lancement depuis la **barre d'état système**
 - **Multilingue** : 繁體中文 / English / 日本語 / 한국어 / Français / Deutsch / Español (suit le système par défaut)
 - Thème **clair / sombre / système**, interface moderne aux coins arrondis et barres de titre sombres
-- **Fenêtre de paramètres** centralisée : langue, raccourcis, thème, lancement au démarrage, dossier d'enregistrement, valeurs par défaut des annotations (type de flou), format / fréquence d'enregistrement (les champs de raccourci se règlent en appuyant simplement sur la combinaison ; toutes les touches de la capture et des images épinglées sont aussi réattribuables)
+- **Fenêtre de paramètres** centralisée : langue, raccourcis, thème, lancement au démarrage, dossier d'enregistrement, valeurs par défaut des outils (tailles, épaisseurs et couleurs de chaque outil, zoom de la loupe…), format / fréquence d'enregistrement (les champs de raccourci se règlent en appuyant simplement sur la combinaison ; toutes les touches de la capture et des images épinglées sont aussi réattribuables)
 - **Lancement automatique au démarrage** (optionnel)
 - **Mise à jour automatique** : vérifie les nouvelles versions via GitHub Releases (activable dans les paramètres, ou vérification manuelle) ; téléchargement et installation en un clic
 
@@ -84,6 +85,8 @@ Les raccourcis reprennent ceux de Snipaste dès qu'il en a un ; les tableaux ind
 > - `Échap` / `Ctrl+W` ferment une image épinglée **de façon récupérable** : `F3`, si le presse-papiers n'a pas changé depuis le dernier collage, la rappelle à sa place. `Maj+Échap` la **détruit** définitivement.
 > - La molette zoome une image épinglée **autour du curseur** (Paramètres → « Images épinglées » permet de garder le coin supérieur gauche fixe).
 > - Le format de couleur de la loupe (HEX → RGB → HSV) change sur un **appui bref sur `Maj`** (pressée puis relâchée seule) ; `Maj`+glisser et `Maj`+clic ne le changent plus.
+> - Chaque capture reprend les réglages des outils (tailles, épaisseurs, couleurs, zoom de la loupe…) **utilisés en dernier**, même si la capture précédente a été quittée avec `Échap` ; Paramètres → « Valeurs par défaut des annotations » → « Valeurs par défaut des outils… » permet aussi de les régler. Le flou gaussien et la mosaïque gardent chacun leur propre intensité.
+> - **Sélectionner une annotation affiche ses propres options** dans la barre d'outils ; changer ces options, ou utiliser la molette, `1` / `2`, `[` / `]`, `Tab` et les pastilles de couleur, modifie l'annotation. Choisir un autre outil la désélectionne.
 
 ### Global
 
@@ -136,14 +139,17 @@ Les raccourcis reprennent ceux de Snipaste dès qu'il en a un ; les tableaux ind
 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` | Forme, ligne / flèche, marqueur, surligneur, flou / mosaïque, texte, numérotation, loupe, gomme, coller une image |
 | `T` / `B` / `M` / `E` | Texte / marqueur / flou / gomme |
 | `Ctrl+Tab` / `Ctrl+Maj+Tab` | Outil suivant / précédent |
-| `Tab` | Changer la variante de l'outil : rectangle → arrondi → ellipse, ligne ⇄ flèche, gaussien ⇄ mosaïque, forme de la loupe |
-| `1` / `2`, `[` / `]`, molette | Plus fin / plus épais (taille de police avec l'outil texte) |
+| `Tab` | Changer la variante de l'outil (ou de l'annotation sélectionnée) : rectangle → arrondi → ellipse, ligne ⇄ flèche, gaussien ⇄ mosaïque, forme de la loupe |
+| `1` / `2`, `[` / `]`, molette | Plus fin / plus épais (taille de police avec l'outil texte) ; avec une annotation sélectionnée, son épaisseur ou sa taille |
 | `Alt+C` | Prélever la couleur sous le curseur |
 | `+` / `-` | Numérotation : numéro suivant plus / moins |
-| Molette sur une pastille de couleur | Régler l'opacité de l'outil |
+| Molette sur une pastille de couleur | Régler l'opacité de l'outil, ou de l'annotation sélectionnée |
 | `Maj` + glisser en dessinant | Formes, flou et cadre de loupe carrés ; traits de stylo droits ; lignes à 45° |
 | Clic (outil ligne) | Commencer une ligne brisée : chaque clic ajoute un point ; clic droit, `Échap`, `Entrée` ou double-clic pour terminer |
+| Clic sur une annotation | La sélectionner : la barre d'outils affiche ses options, et les changer la modifie |
 | Glisser une annotation | La déplacer (`Maj` : sur un seul axe) |
+| Glisser une poignée de l'annotation sélectionnée | Redimensionner une forme, un flou, une image collée ou un numéro (`Maj` : garder ses proportions) ; déplacer l'extrémité d'une ligne ou un angle d'une ligne brisée (`Maj` : à 45°) |
+| Double-clic sur un texte | Le ressaisir |
 | `Ctrl` + glisser une annotation | En tirer une copie |
 | `Maj` + molette | Mettre à l'échelle le rectangle / l'ellipse sélectionné |
 | Molette sur une loupe sélectionnée | Changer son grossissement |

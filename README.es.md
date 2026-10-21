@@ -28,6 +28,7 @@ Tras capturar, aparece una **barra de herramientas** junto al cursor (arrastrabl
 - **Desenfoque** — desenfoque gaussiano / mosaico, intensidad ajustable; se dibuja por encima de todas las anotaciones, así que tapa los trazos y las formas que haya debajo, y se puede arrastrar a otro sitio (vuelve a muestrear lo que cubre ahora); el tipo (gaussiano / mosaico) tiene un valor predeterminado configurable en los ajustes, y cambiarlo en la barra de herramientas se recuerda para la próxima vez
 - **Lupa** — arrastra para encuadrar el área que quieres ampliar y la vista ampliada se coloca al lado: rectángulo / redondeado / círculo, zoom ajustable (1,2–10×), grosor y color del borde, conector, sombra, suavizado (desactivado muestra la cuadrícula de píxeles) y si el contenido ampliado incluye las demás anotaciones; la vista **y el marco del área de origen se pueden arrastrar en cualquier momento** — mover el marco cambia lo que se amplía y el conector se reorienta; al seleccionar una lupa aparecen **8 tiradores en el marco para cambiar su tamaño** (la vista ampliada escala con él), y la rueda cambia el zoom
 - **Selección / movimiento directo** — pasa el ratón sobre cualquier anotación colocada y **arrástrala directamente**; `Supr` la elimina; mover y eliminar se pueden deshacer
+- **Edición de anotaciones ya dibujadas** — una anotación seleccionada muestra sus propias opciones en la barra de herramientas (color, grosor, fuente y tamaño, tipo de forma, contorno / relleno, puntas de flecha, tipo e intensidad del desenfoque, zoom y borde de la lupa…), y cambiarlas la modifica; los tiradores redimensionan formas, desenfoques, imágenes pegadas y marcadores numéricos, los extremos de una línea y los vértices de una polilínea se pueden arrastrar, y un doble clic en un texto permite volver a escribirlo. Todos los cambios se pueden deshacer
 - **Selector de color** — entrada Hex, RGB y opacidad (los colores translúcidos se previsualizan sobre un damero); los colores personalizados se recuerdan entre sesiones, clic derecho en una muestra para quitarla
 - **Deshacer / Rehacer** — con botones y atajos; cada control deslizante muestra su valor en tiempo real
 
@@ -51,7 +52,7 @@ Tras capturar, aparece una **barra de herramientas** junto al cursor (arrastrabl
 - Atajos globales (**F1** captura, **Ctrl+F1** capturar y copiar, **Mayús+F1** captura personalizada, **F2** grabación, **F3** pegar / recuperar una imagen, **Mayús+F3** ocultar / mostrar imágenes fijadas, todos configurables) y arranque desde el icono de la **bandeja del sistema**
 - **Varios idiomas**: 繁體中文 / English / 日本語 / 한국어 / Français / Deutsch / Español (sigue el sistema por defecto)
 - Tema **claro / oscuro / según el sistema**, interfaz moderna con esquinas redondeadas y barras de título oscuras
-- **Ventana de ajustes** centralizada: idioma, atajos, tema, inicio automático, carpeta de guardado, valores predeterminados de anotación (tipo de desenfoque), formato / tasa de grabación (los campos de atajo se fijan pulsando la combinación; también se puede reasignar cada tecla de la captura y de las imágenes fijadas)
+- **Ventana de ajustes** centralizada: idioma, atajos, tema, inicio automático, carpeta de guardado, valores predeterminados de las herramientas (tamaños, grosores y colores de cada herramienta, zoom de la lupa…), formato / tasa de grabación (los campos de atajo se fijan pulsando la combinación; también se puede reasignar cada tecla de la captura y de las imágenes fijadas)
 - **Inicio automático con Windows** (opcional)
 - **Actualización automática**: comprueba nuevas versiones vía GitHub Releases (activable en ajustes, o comprobación manual); descarga e instala con un clic
 
@@ -84,6 +85,8 @@ Los atajos siguen los de Snipaste cuando tiene uno; las tablas muestran las tecl
 > - `Esc` / `Ctrl+W` cierran una imagen fijada **de forma recuperable**: `F3`, si el portapapeles no ha cambiado desde el último pegado, la devuelve a su sitio. `Mayús+Esc` la **destruye** para siempre.
 > - La rueda del ratón amplía una imagen fijada **alrededor del cursor** (en Ajustes → «Imágenes fijadas» se puede mantener fija la esquina superior izquierda).
 > - El formato de color de la lupa (HEX → RGB → HSV) cambia con una **pulsación breve de `Mayús`** (pulsada y soltada sola); `Mayús`+arrastrar y `Mayús`+clic ya no lo cambian.
+> - Cada captura empieza con los ajustes de las herramientas (tamaños, grosores, colores, zoom de la lupa…) **usados por última vez**, incluso si la captura anterior se cerró con `Esc`; también se pueden fijar en Ajustes → «Valores predeterminados de anotación» → «Valores predeterminados de las herramientas…». El desenfoque gaussiano y el mosaico guardan cada uno su propia intensidad.
+> - **Al seleccionar una anotación, la barra de herramientas muestra sus propias opciones**; cambiarlas, o usar la rueda, `1` / `2`, `[` / `]`, `Tab` y las muestras de color, modifica la anotación. Elegir otra herramienta la deselecciona.
 
 ### Global
 
@@ -136,14 +139,17 @@ Los atajos siguen los de Snipaste cuando tiene uno; las tablas muestran las tecl
 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` | Forma, línea / flecha, marcador, resaltador, desenfoque / mosaico, texto, marcador numérico, lupa, borrador, pegar imagen |
 | `T` / `B` / `M` / `E` | Texto / marcador / desenfoque / borrador |
 | `Ctrl+Tab` / `Ctrl+Mayús+Tab` | Herramienta siguiente / anterior |
-| `Tab` | Cambiar la variante de la herramienta: rectángulo → redondeado → elipse, línea ⇄ flecha, gaussiano ⇄ mosaico, forma de la lupa |
-| `1` / `2`, `[` / `]`, rueda del ratón | Más fino / más grueso (tamaño de fuente con la herramienta de texto) |
+| `Tab` | Cambiar la variante de la herramienta (o de la anotación seleccionada): rectángulo → redondeado → elipse, línea ⇄ flecha, gaussiano ⇄ mosaico, forma de la lupa |
+| `1` / `2`, `[` / `]`, rueda del ratón | Más fino / más grueso (tamaño de fuente con la herramienta de texto); con una anotación seleccionada, su grosor o tamaño |
 | `Alt+C` | Tomar el color bajo el cursor |
 | `+` / `-` | Marcador numérico: siguiente número arriba / abajo |
-| Rueda sobre una muestra de color | Ajustar la opacidad de la herramienta |
+| Rueda sobre una muestra de color | Ajustar la opacidad de la herramienta o de la anotación seleccionada |
 | `Mayús` + arrastrar al dibujar | Formas, desenfoque y marcos de lupa cuadrados; trazos de lápiz rectos; líneas a 45° |
 | Clic (herramienta de línea) | Empezar una polilínea: cada clic añade un punto; clic derecho, `Esc`, `Intro` o doble clic la terminan |
+| Clic en una anotación | Seleccionarla: la barra de herramientas muestra sus opciones y cambiarlas la modifica |
 | Arrastrar una anotación | Moverla (`Mayús`: en un solo eje) |
+| Arrastrar un tirador de la anotación seleccionada | Cambiar el tamaño de una forma, un desenfoque, una imagen pegada o un marcador numérico (`Mayús`: mantener sus proporciones); mover el extremo de una línea o un vértice de una polilínea (`Mayús`: a 45°) |
+| Doble clic en un texto | Volver a escribirlo |
 | `Ctrl` + arrastrar una anotación | Sacar una copia de ella |
 | `Mayús` + rueda | Escalar el rectángulo / la elipse seleccionada |
 | Rueda sobre una lupa seleccionada | Cambiar su aumento |
