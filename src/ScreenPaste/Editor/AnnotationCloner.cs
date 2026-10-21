@@ -53,6 +53,7 @@ public static class AnnotationCloner
 
     private static Path ClonePath(Path p) => CopyStroke(p, new Path
     {
+        Tag = p.Tag,   // a line's points (LineSpec, immutable), so the copy can be edited too
         Data = p.Data?.CloneCurrentValue(),
         StrokeStartLineCap = p.StrokeStartLineCap,
         StrokeEndLineCap = p.StrokeEndLineCap,

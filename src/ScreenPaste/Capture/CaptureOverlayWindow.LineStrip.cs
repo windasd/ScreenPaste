@@ -74,6 +74,7 @@ public partial class CaptureOverlayWindow
         }
 
         if (ShiftHeld()) p = ArrowGeometry.SnapTo45(_lineStart, p);
+        path.Tag = new LineSpec(new[] { _lineStart, p }, _lineArrowStart, _lineArrowEnd);   // to edit it later
         path.Data = ArrowGeometry.Build(_lineStart, p, _lineWidth, _lineArrowStart, _lineArrowEnd);
         RecordAdded(ShapeHost, path);
     }
@@ -143,6 +144,7 @@ public partial class CaptureOverlayWindow
             return;
         }
         StyleLine(path);
+        path.Tag = new LineSpec(points, _lineArrowStart, _lineArrowEnd);   // to edit it later
         path.Data = ArrowGeometry.BuildPolyline(points, _lineWidth, _lineArrowStart, _lineArrowEnd);
         RecordAdded(ShapeHost, path);
     }

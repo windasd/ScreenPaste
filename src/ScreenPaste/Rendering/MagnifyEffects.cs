@@ -168,6 +168,24 @@ public static class MagnifyEffects
         Reframe(c, s, s with { Source = source });
     }
 
+    /// <summary>
+    /// Give the annotation another look (<paramref name="style"/>: shape, zoom, border,
+    /// connector, shadow, smoothing, what it enlarges), keeping its framed source and its view
+    /// centred where it is. Re-sample afterwards.
+    /// </summary>
+    public static void Restyle(FrameworkElement host, MagnifySpec style)
+    {
+        if (host is not Canvas c || c.Tag is not MagnifySpec s) return;
+        var next = style with { Source = s.Source };
+        bool ellipse = next.Shape == ShapeKind.Ellipse;
+        if (c.Children.Count > 2 && ellipse != c.Children[2] is Ellipse)
+        {
+            c.Children.RemoveAt(2);   // the border's outline
+            c.Children.Insert(2, ellipse ? new Ellipse() : new Rectangle());
+        }
+        Reframe(c, s, next);
+    }
+
     /// <summary>Where the enlarged view currently sits, translation included.</summary>
     public static Point ViewPosition(FrameworkElement host) =>
         host is Canvas c ? HostPosition(c) : new Point();

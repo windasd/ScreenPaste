@@ -170,6 +170,7 @@ public partial class CaptureOverlayWindow : Window
         // Every edit (and every undo/redo) funnels through the history, so this is the one
         // place that has to re-sample the blur and magnifier regions over the new content.
         _history.Changed += InvalidateSampledLayers;
+        InitRestyle();   // after those: the options show the selection once it is laid out
 
         UpdateMask(null);
     }
@@ -337,7 +338,7 @@ public partial class CaptureOverlayWindow : Window
         _blurOptionsPanel.Children.Add(MakeBlurKindButton(Loc.T("lbl.mosaic"), BlurKind.Mosaic));
         _blurOptionsPanel.Children.Add(Label(Loc.T("lbl.blurStrength")));
         _blurSlider = new Slider { Minimum = 2, Maximum = 40, Width = 130, VerticalAlignment = VerticalAlignment.Center, Value = BlurStrength };
-        _blurSlider.ValueChanged += (_, e) => BlurStrength = e.NewValue;
+        _blurSlider.ValueChanged += (_, e) => ChangeBlur(s => s with { Strength = e.NewValue });
         _blurOptionsPanel.Children.Add(_blurSlider);
         _blurOptionsPanel.Children.Add(ValueReadout(_blurSlider, v => v.ToString("0")));
         ToolbarStack.Children.Add(_blurOptionsPanel);
@@ -357,27 +358,26 @@ public partial class CaptureOverlayWindow : Window
         if (_fontCombo.SelectedItem == null) _fontCombo.Text = _textFont;
         _fontCombo.SelectionChanged += (_, _) =>
         {
-            if (_fontCombo.SelectedItem is string s) { _textFont = s; ApplyTextStyle(); RefocusText(); }
+            if (_fontCombo.SelectedItem is string s) ChangeText(t => t with { Font = s });
         };
         _textOptionsPanel.Children.Add(_fontCombo);
 
         _textOptionsPanel.Children.Add(Label(Loc.T("lbl.size")));
         _textSizeSlider = new Slider { Minimum = 10, Maximum = 96, Width = 90, VerticalAlignment = VerticalAlignment.Center, Value = _textSize };
-        _textSizeSlider.ValueChanged += (_, e) => { _textSize = e.NewValue; ApplyTextStyle(); };
+        _textSizeSlider.ValueChanged += (_, e) => ChangeText(t => t with { Size = e.NewValue });
         _textOptionsPanel.Children.Add(_textSizeSlider);
         _textOptionsPanel.Children.Add(ValueReadout(_textSizeSlider, v => v.ToString("0")));
 
         _textOptionsPanel.Children.Add(Label(Loc.T("lbl.style")));
-        _boldButton = MakeStyleToggle("B", () => { _textBold = !_textBold; RefreshStyleToggles(); ApplyTextStyle(); RefocusText(); });
-        _italicButton = MakeStyleToggle("I", () => { _textItalic = !_textItalic; RefreshStyleToggles(); ApplyTextStyle(); RefocusText(); });
-        _strikeButton = MakeStyleToggle("S", () => { _textStrike = !_textStrike; RefreshStyleToggles(); ApplyTextStyle(); RefocusText(); });
+        _boldButton = MakeStyleToggle("B", () => ChangeText(t => t with { Bold = !t.Bold }));
+        _italicButton = MakeStyleToggle("I", () => ChangeText(t => t with { Italic = !t.Italic }));
+        _strikeButton = MakeStyleToggle("S", () => ChangeText(t => t with { Strikethrough = !t.Strikethrough }));
         _textOptionsPanel.Children.Add(_boldButton);
         _textOptionsPanel.Children.Add(_italicButton);
         _textOptionsPanel.Children.Add(_strikeButton);
 
         _textOptionsPanel.Children.Add(Label(Loc.T("lbl.color")));
         AddColorSwatches(_textOptionsPanel);
-        RefreshStyleToggles();
         ToolbarStack.Children.Add(_textOptionsPanel);
 
         // ---- Shape options (shape / style / thickness / colour) ----
@@ -391,7 +391,7 @@ public partial class CaptureOverlayWindow : Window
         _shapeOptionsPanel.Children.Add(MakeShapeStyleButton(Loc.T("style.fill"), filled: true));
         _shapeOptionsPanel.Children.Add(Label(Loc.T("lbl.lineWidth")));
         _shapeWidthSlider = new Slider { Minimum = 1, Maximum = 20, Width = 90, VerticalAlignment = VerticalAlignment.Center, Value = _shapeWidth };
-        _shapeWidthSlider.ValueChanged += (_, e) => _shapeWidth = e.NewValue;
+        _shapeWidthSlider.ValueChanged += (_, e) => ChangeShape(s => s with { Width = e.NewValue });
         _shapeOptionsPanel.Children.Add(_shapeWidthSlider);
         _shapeOptionsPanel.Children.Add(ValueReadout(_shapeWidthSlider, v => v.ToString("0")));
         _shapeOptionsPanel.Children.Add(Label(Loc.T("lbl.color")));
@@ -402,18 +402,17 @@ public partial class CaptureOverlayWindow : Window
         _lineOptionsPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         _lineOptionsPanel.Children.Add(Label(Loc.T("lbl.lineWidth")));
         _lineWidthSlider = new Slider { Minimum = 1, Maximum = 20, Width = 90, VerticalAlignment = VerticalAlignment.Center, Value = _lineWidth };
-        _lineWidthSlider.ValueChanged += (_, e) => _lineWidth = e.NewValue;
+        _lineWidthSlider.ValueChanged += (_, e) => ChangeLine(s => s with { Width = e.NewValue });
         _lineOptionsPanel.Children.Add(_lineWidthSlider);
         _lineOptionsPanel.Children.Add(ValueReadout(_lineWidthSlider, v => v.ToString("0")));
         _arrowStartButton = MakeSmallToggle(Loc.T("line.arrowStart"));
-        _arrowStartButton.Click += (_, _) => { _lineArrowStart = !_lineArrowStart; RefreshArrowToggles(); };
+        _arrowStartButton.Click += (_, _) => ChangeLine(s => s with { ArrowStart = !s.ArrowStart });
         _arrowEndButton = MakeSmallToggle(Loc.T("line.arrowEnd"));
-        _arrowEndButton.Click += (_, _) => { _lineArrowEnd = !_lineArrowEnd; RefreshArrowToggles(); };
+        _arrowEndButton.Click += (_, _) => ChangeLine(s => s with { ArrowEnd = !s.ArrowEnd });
         _lineOptionsPanel.Children.Add(_arrowStartButton);
         _lineOptionsPanel.Children.Add(_arrowEndButton);
         _lineOptionsPanel.Children.Add(Label(Loc.T("lbl.color")));
         AddColorSwatches(_lineOptionsPanel);
-        RefreshArrowToggles();
         ToolbarStack.Children.Add(_lineOptionsPanel);
 
         // ---- Sticker options (add image; placed stickers are draggable / wheel-resizable) ----
@@ -463,7 +462,7 @@ public partial class CaptureOverlayWindow : Window
     {
         var b = MakeSmallToggle(text);
         b.Tag = kind;
-        b.Click += (_, _) => SelectShapeKind(kind);
+        b.Click += (_, _) => ChangeShape(s => s with { Kind = kind });
         _shapeKindButtons.Add(b);
         return b;
     }
@@ -472,7 +471,7 @@ public partial class CaptureOverlayWindow : Window
     {
         var b = MakeSmallToggle(text);
         b.Tag = filled;
-        b.Click += (_, _) => SelectShapeStyle(filled);
+        b.Click += (_, _) => ChangeShape(s => s with { Filled = filled });
         _shapeStyleButtons.Add(b);
         return b;
     }
@@ -488,20 +487,6 @@ public partial class CaptureOverlayWindow : Window
         BorderThickness = new Thickness(1),
         FontSize = 12,
     };
-
-    private void SelectShapeKind(ShapeKind kind)
-    {
-        _shapeKind = kind;
-        foreach (var b in _shapeKindButtons)
-            b.Background = (ShapeKind)b.Tag! == kind ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-    }
-
-    private void SelectShapeStyle(bool filled)
-    {
-        _shapeFilled = filled;
-        foreach (var b in _shapeStyleButtons)
-            b.Background = (bool)b.Tag! == filled ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-    }
 
     private Button MakeStyleToggle(string label, Action onClick)
     {
@@ -523,19 +508,6 @@ public partial class CaptureOverlayWindow : Window
         if (label == "S") b.Content = new TextBlock { Text = "S", TextDecorations = TextDecorations.Strikethrough };
         b.Click += (_, _) => onClick();
         return b;
-    }
-
-    private void RefreshStyleToggles()
-    {
-        _boldButton.Background = _textBold ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-        _italicButton.Background = _textItalic ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-        _strikeButton.Background = _textStrike ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-    }
-
-    private void RefreshArrowToggles()
-    {
-        _arrowStartButton.Background = _lineArrowStart ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-        _arrowEndButton.Background = _lineArrowEnd ? Theme.ActiveBrush : Theme.ButtonBgBrush;
     }
 
     /// <summary>Snipaste-style placement: the toolbar's right edge aligns with the
@@ -658,7 +630,7 @@ public partial class CaptureOverlayWindow : Window
             BorderThickness = new Thickness(1),
             FontSize = 12,
         };
-        b.Click += (_, _) => SelectBlurKind(kind);
+        b.Click += (_, _) => ChangeBlurKind(kind);
         _blurKindButtons.Add(b);
         return b;
     }
@@ -742,21 +714,10 @@ public partial class CaptureOverlayWindow : Window
         }
     }
 
-    /// <summary>The colour the given tool would draw with right now.</summary>
-    private Color ToolColor(ToolKind kind) => kind switch
-    {
-        ToolKind.Highlighter => _hlColor,
-        ToolKind.Text => _textColor,
-        ToolKind.Shape or ToolKind.Number => _shapeColor,
-        ToolKind.Line => _lineColor,
-        ToolKind.Magnify => _magnifyBorderColor,
-        _ => _penColor,
-    };
-
-    /// <summary>Outline the swatch matching the active tool's colour with the accent.</summary>
+    /// <summary>Outline the swatch matching the colour the options show with the accent.</summary>
     private void RefreshSwatchSelection()
     {
-        var cur = ToolColor(_tool);
+        var cur = CurrentColor();
         foreach (var panel in SwatchPanels())
         {
             foreach (var child in panel.Children)
@@ -810,17 +771,13 @@ public partial class CaptureOverlayWindow : Window
 
     private void OpenColorPicker()
     {
-        Color current;
-        double opacity;
-        switch (_tool)
+        var current = CurrentColor();
+        double opacity = EditingTool switch
         {
-            case ToolKind.Highlighter: current = _hlColor; opacity = _hlOpacity; break;
-            case ToolKind.Text: current = _textColor; opacity = _textColor.A / 255.0; break;
-            case ToolKind.Shape: case ToolKind.Number: current = _shapeColor; opacity = _shapeColor.A / 255.0; break;
-            case ToolKind.Line: current = _lineColor; opacity = _lineColor.A / 255.0; break;
-            case ToolKind.Magnify: current = _magnifyBorderColor; opacity = _magnifyBorderColor.A / 255.0; break;
-            default: current = _penColor; opacity = _penOpacity; break;
-        }
+            ToolKind.Highlighter => _hlOpacity,
+            ToolKind.Text or ToolKind.Shape or ToolKind.Number or ToolKind.Line or ToolKind.Magnify => current.A / 255.0,
+            _ => _penOpacity,
+        };
 
         var dlg = new ColorPickerWindow(current, opacity, ToolbarScreenRect()) { Owner = this };
         if (dlg.ShowDialog() != true) return;
@@ -835,28 +792,7 @@ public partial class CaptureOverlayWindow : Window
     private void ApplyPickedColor(Color rgb, double opacity)
     {
         var a = (byte)Math.Round(opacity * 255);
-        if (_tool == ToolKind.Text)
-        {
-            _textColor = Color.FromArgb(a, rgb.R, rgb.G, rgb.B);
-            ApplyTextStyle();
-            RefocusText();
-            return;
-        }
-        if (_tool is ToolKind.Shape or ToolKind.Number)
-        {
-            _shapeColor = Color.FromArgb(a, rgb.R, rgb.G, rgb.B);
-            return;
-        }
-        if (_tool == ToolKind.Line)
-        {
-            _lineColor = Color.FromArgb(a, rgb.R, rgb.G, rgb.B);
-            return;
-        }
-        if (_tool == ToolKind.Magnify)
-        {
-            _magnifyBorderColor = Color.FromArgb(a, rgb.R, rgb.G, rgb.B);
-            return;
-        }
+        if (Recolor(_ => Color.FromArgb(a, rgb.R, rgb.G, rgb.B))) return;
 
         if (_tool == ToolKind.Highlighter) { _hlColor = rgb; _hlOpacity = opacity; }
         else { _penColor = rgb; _penOpacity = opacity; }
@@ -1009,10 +945,7 @@ public partial class CaptureOverlayWindow : Window
     /// added to the shape layer; the caller records it.</summary>
     private Shape CreateShape(Rect r)
     {
-        var brush = new SolidColorBrush(_shapeColor);
-        Shape s = _shapeKind == ShapeKind.Ellipse ? new Ellipse() : new Rectangle();
-        if (_shapeFilled) { s.Fill = brush; }
-        else { s.Fill = Brushes.Transparent; s.Stroke = brush; s.StrokeThickness = _shapeWidth; }
+        var s = AnnotationStyles.WithShapeStyle(_shapeKind == ShapeKind.Ellipse ? new Ellipse() : new Rectangle(), ToolShapeStyle());
         LayoutShape(s, r, _shapeKind == ShapeKind.RoundedRectangle);
         ShapeHost.Children.Add(s);
         return s;
@@ -1032,11 +965,7 @@ public partial class CaptureOverlayWindow : Window
         shape.Width = r.Width;
         shape.Height = r.Height;
         if (shape is Rectangle rect && rounded)
-        {
-            double radius = Math.Min(16, Math.Min(r.Width, r.Height) / 3.0);
-            rect.RadiusX = radius;
-            rect.RadiusY = radius;
-        }
+            rect.RadiusX = rect.RadiusY = AnnotationStyles.CornerRadius(r.Width, r.Height);
     }
 
     private void Shape_MouseUp(Point p)
@@ -1194,8 +1123,7 @@ public partial class CaptureOverlayWindow : Window
         // below the magnifier host, while the enlarged views themselves stay above it.
         if ((hit == null || hit.Parent != MagnifyHost) && HitMagnifySource(p) is { } mag && ToolGrabs(mag))
         {
-            _selected = mag;
-            UpdateSelectionBox();
+            Select(mag);
             _magnifySourceDrag = mag;
             _magnifySourceGrab = p;
             _magnifySourceStart = MagnifyEffects.SpecOf(mag)!.Source;
@@ -1210,8 +1138,7 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
 
-        _selected = hit;
-        UpdateSelectionBox();
+        Select(hit);
         var tt = EnsureTranslate(hit);
         _moveDragging = true;
         _moveGrab = p;
@@ -1385,9 +1312,13 @@ public partial class CaptureOverlayWindow : Window
 
     private void Deselect()
     {
+        bool had = _selected != null;
         _selected = null;
         if (_selectionBox != null) _selectionBox.Visibility = Visibility.Collapsed;
         MagnifySourceHandleLayer.Visibility = Visibility.Collapsed;
+        if (!had) return;
+        _history.Seal();
+        RefreshOptions();   // the tool's options again
     }
 
     // ----------------------------------------------------- sticker tool ---
@@ -1501,15 +1432,10 @@ public partial class CaptureOverlayWindow : Window
         Keyboard.Focus(box);
     }
 
+    /// <summary>The text tool's look on the box being typed.</summary>
     private void ApplyTextStyle()
     {
-        if (_editingText == null) return;
-        try { _editingText.FontFamily = new FontFamily(_textFont); } catch { /* keep current */ }
-        _editingText.FontSize = _textSize;
-        _editingText.Foreground = new SolidColorBrush(_textColor);
-        _editingText.FontWeight = _textBold ? FontWeights.Bold : FontWeights.Normal;
-        _editingText.FontStyle = _textItalic ? FontStyles.Italic : FontStyles.Normal;
-        _editingText.TextDecorations = _textStrike ? TextDecorations.Strikethrough : null;
+        if (_editingText != null) AnnotationStyles.SetTextStyle(_editingText, ToolTextStyle());
     }
 
     /// <summary>Return keyboard focus to the text box being edited so typing continues.</summary>

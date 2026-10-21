@@ -69,6 +69,9 @@ public partial class CaptureOverlayWindow
     {
         if (_editingText != null && kind != ToolKind.Text) CommitActiveText(discardIfEmpty: true);
         FinishLineStrip();
+        // Picking another tool starts something new: the toolbar shows that tool's options,
+        // not those of an annotation still selected.
+        if (kind != _tool) Deselect();
         _tool = kind;
 
         foreach (var b in _toolButtons)
@@ -87,17 +90,6 @@ public partial class CaptureOverlayWindow
         bool isMagnify = kind is ToolKind.Magnify;
         bool isNumber = kind is ToolKind.Number;
         bool isEraser = kind is ToolKind.Eraser;
-        // Selection survives tool switches — grabbing works with every tool but the eraser.
-
-        _penOptionsPanel.Visibility = isPen ? Visibility.Visible : Visibility.Collapsed;
-        _blurOptionsPanel.Visibility = isBlur ? Visibility.Visible : Visibility.Collapsed;
-        _textOptionsPanel.Visibility = isText ? Visibility.Visible : Visibility.Collapsed;
-        _shapeOptionsPanel.Visibility = isShape ? Visibility.Visible : Visibility.Collapsed;
-        _lineOptionsPanel.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
-        _stickerOptionsPanel.Visibility = isSticker ? Visibility.Visible : Visibility.Collapsed;
-        _magnifyOptionsPanel.Visibility = isMagnify ? Visibility.Visible : Visibility.Collapsed;
-        _numberOptionsPanel.Visibility = isNumber ? Visibility.Visible : Visibility.Collapsed;
-        _eraserOptionsPanel.Visibility = isEraser ? Visibility.Visible : Visibility.Collapsed;
         if (!isEraser) HideEraserRing();
 
         Ink.EditingMode = isPen ? InkCanvasEditingMode.Ink : InkCanvasEditingMode.None;
@@ -110,13 +102,8 @@ public partial class CaptureOverlayWindow
         InteractionLayer.IsHitTestVisible = isBlur || isText || isShape || isLine || isNone || isMagnify || isNumber || isEraser;
         InteractionLayer.Cursor = DefaultInteractionCursor();
 
-        if (isPen) LoadPenControls();
-        if (isBlur) SelectBlurKind(_blurKind);
-        if (isShape) { SelectShapeKind(_shapeKind); SelectShapeStyle(_shapeFilled); }
-        if (isLine) RefreshArrowToggles();
         if (isSticker && StickerHost.Children.Count == 0) AddSticker();
-        if (isMagnify) { SelectMagnifyShape(_magnifyShape); RefreshMagnifyToggles(); }
-        RefreshSwatchSelection();
+        RefreshOptions();
     }
 
     /// <summary>With no tool, dragging the interaction layer moves the whole selection; every
@@ -128,17 +115,6 @@ public partial class CaptureOverlayWindow
         ToolKind.Eraser => Cursors.Cross,
         _ => Cursors.Arrow,
     };
-
-    private void SelectBlurKind(BlurKind kind)
-    {
-        _blurKind = kind;
-        _blurSlider.Value = BlurStrength;   // each kind keeps its own strength
-        foreach (var b in _blurKindButtons)
-        {
-            bool active = (BlurKind)b.Tag! == kind;
-            b.Background = active ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-        }
-    }
 
     private void LoadPenControls()
     {
@@ -181,18 +157,13 @@ public partial class CaptureOverlayWindow
         ApplyDrawingAttributes();
     }
 
+    /// <summary>A swatch: the colour for the selected annotation or the tool, keeping its opacity.</summary>
     private void OnColorPicked(Color c)
     {
-        if (_tool == ToolKind.Text) { _textColor = Color.FromArgb(_textColor.A, c.R, c.G, c.B); ApplyTextStyle(); RefocusText(); }
-        else if (_tool is ToolKind.Shape or ToolKind.Number) { _shapeColor = Color.FromArgb(_shapeColor.A, c.R, c.G, c.B); }
-        else if (_tool == ToolKind.Line) { _lineColor = Color.FromArgb(_lineColor.A, c.R, c.G, c.B); }
-        else if (_tool == ToolKind.Magnify) { _magnifyBorderColor = Color.FromArgb(_magnifyBorderColor.A, c.R, c.G, c.B); }
-        else
-        {
-            if (_tool == ToolKind.Highlighter) _hlColor = c;
-            else _penColor = c;
-            ApplyDrawingAttributes();
-        }
+        if (Recolor(current => WithRgb(current, c))) return;
+        if (_tool == ToolKind.Highlighter) _hlColor = c;
+        else _penColor = c;
+        ApplyDrawingAttributes();
         RefreshSwatchSelection();
     }
 
@@ -230,17 +201,16 @@ public partial class CaptureOverlayWindow
     }
 
     /// <summary>Tab: the shape's (or the magnifier frame's) kind, an arrow at the line's end,
-    /// or Gaussian / mosaic, as the toolbar's own toggles would.</summary>
+    /// or Gaussian / mosaic, as the toolbar's own toggles would, on the selected annotation too.</summary>
     private void ToggleToolVariant()
     {
-        switch (_tool)
+        switch (EditingTool)
         {
-            case ToolKind.Shape: SelectShapeKind(ToolShortcuts.NextShapeKind(_shapeKind)); break;
-            case ToolKind.Line: _lineArrowEnd = !_lineArrowEnd; RefreshArrowToggles(); break;
-            case ToolKind.Blur: SelectBlurKind(ToolShortcuts.NextBlurKind(_blurKind)); break;
-            case ToolKind.Magnify: SelectMagnifyShape(ToolShortcuts.NextShapeKind(_magnifyShape)); break;
+            case ToolKind.Shape: ChangeShape(s => s with { Kind = ToolShortcuts.NextShapeKind(s.Kind) }); break;
+            case ToolKind.Line: ChangeLine(s => s with { ArrowEnd = !s.ArrowEnd }); break;
+            case ToolKind.Blur: ChangeBlurKind(ToolShortcuts.NextBlurKind(CurrentBlurSpec().Kind)); break;
+            case ToolKind.Magnify: ChangeMagnify(s => s with { Shape = ToolShortcuts.NextShapeKind(s.Shape) }); break;
         }
-        RefreshLineStrip();   // an open strip shows its new arrowhead at once
     }
 
     /// <summary>"Marker (B / Ctrl+3)" with the user's keys, plus the variant key's hint for a
@@ -272,13 +242,14 @@ public partial class CaptureOverlayWindow
 
     // --------------------------------------------------- width and opacity ---
 
-    /// <summary>The wheel, 1 / 2 or [ / ]: one step thinner or thicker. It goes through the
-    /// tool's slider, whose ValueChanged updates the tool, and the size chip says the new
-    /// value, since the toolbar may be hidden.</summary>
+    /// <summary>The wheel, 1 / 2 or [ / ]: one step thinner or thicker, the selected
+    /// annotation or the tool. It goes through the options' slider, whose ValueChanged makes the
+    /// change, and the size chip says the new value, since the toolbar may be hidden.</summary>
     private void StepPenSize(int direction)
     {
-        if (WidthControl(_tool) is not { } control) return;   // a tool without a width
-        control.Slider.Value = PenSizeStep.Next(_tool, control.Slider.Value, direction);
+        var tool = EditingTool;
+        if (WidthControl(tool) is not { } control) return;   // a tool without a width
+        control.Slider.Value = PenSizeStep.Next(tool, control.Slider.Value, direction);
         FlashSizeNote($"{control.Label} {control.Slider.Value:0}");
         RefreshLineStrip();   // an open strip shows its new width at once
     }
@@ -321,18 +292,13 @@ public partial class CaptureOverlayWindow
         e.Handled = true;
     }
 
-    /// <summary>The wheel on a selected magnifier re-zooms it. True whenever one is selected,
-    /// even at the end of its zoom range, so the wheel never falls through to the width.</summary>
+    /// <summary>The wheel on a selected magnifier re-zooms it, one undo step per run of notches,
+    /// and the zoom becomes the tool's. True whenever one is selected, even at the end of its
+    /// zoom range, so the wheel never falls through to the width.</summary>
     private bool WheelSelectedMagnifier(int direction)
     {
-        if (_selected?.Parent != MagnifyHost || MagnifyEffects.SpecOf(_selected) is not { } spec) return false;
-        if (MagnifyEffects.SetZoom(_selected, spec.Zoom + direction * MagnifyWheelZoomStep))
-        {
-            MagnifyEffects.ClampViewInto(_selected, RegionBounds());
-            ResampleMagnifier(_selected);
-            MagnifyHost.UpdateLayout();   // the view just resized; re-fit the marching box
-            UpdateSelectionBox();
-        }
+        if (_selected?.Parent != MagnifyHost || MagnifyEffects.SpecOf(_selected) == null) return false;
+        ChangeMagnify(s => s with { Zoom = s.Zoom + direction * MagnifyWheelZoomStep });
         return true;
     }
 
@@ -345,8 +311,9 @@ public partial class CaptureOverlayWindow
         e.Handled = true;
     }
 
-    /// <summary>The wheel on a colour swatch: the active tool's opacity in 5% steps, the pens
-    /// through their opacity slider, the other tools in their colour's alpha.</summary>
+    /// <summary>The wheel on a colour swatch: the opacity in 5% steps, of the selected
+    /// annotation or the tool; the pens through their opacity slider, the others in their
+    /// colour's alpha.</summary>
     private void Swatch_MouseWheel(object sender, MouseWheelEventArgs e)
     {
         e.Handled = true;   // never a width step as well
@@ -354,28 +321,17 @@ public partial class CaptureOverlayWindow
         if (direction == 0) return;
 
         double opacity;
-        switch (_tool)
+        if (Recolor(c => StepAlpha(c, direction)))
         {
-            case ToolKind.MarkerPen:
-            case ToolKind.Highlighter:
-                // OnOpacityChanged stores it for the pen and re-applies the drawing attributes.
-                _opacitySlider.Value = PenSizeStep.NextOpacity(_opacitySlider.Value, direction);
-                opacity = _opacitySlider.Value;
-                break;
-            case ToolKind.Text:
-                _textColor = StepAlpha(_textColor, direction);
-                ApplyTextStyle();
-                opacity = _textColor.A / 255.0;
-                break;
-            case ToolKind.Shape:
-            case ToolKind.Number: _shapeColor = StepAlpha(_shapeColor, direction); opacity = _shapeColor.A / 255.0; break;
-            case ToolKind.Line: _lineColor = StepAlpha(_lineColor, direction); opacity = _lineColor.A / 255.0; break;
-            case ToolKind.Magnify:
-                _magnifyBorderColor = StepAlpha(_magnifyBorderColor, direction);
-                opacity = _magnifyBorderColor.A / 255.0;
-                break;
-            default: return;
+            opacity = CurrentColor().A / 255.0;
         }
+        else if (_tool is ToolKind.MarkerPen or ToolKind.Highlighter)
+        {
+            // OnOpacityChanged stores it for the pen and re-applies the drawing attributes.
+            _opacitySlider.Value = PenSizeStep.NextOpacity(_opacitySlider.Value, direction);
+            opacity = _opacitySlider.Value;
+        }
+        else return;
         FlashSizeNote($"{Loc.T("lbl.opacity")} {opacity * 100:0}%");
     }
 

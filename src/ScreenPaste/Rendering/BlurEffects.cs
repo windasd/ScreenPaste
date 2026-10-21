@@ -22,27 +22,46 @@ public static class BlurEffects
     public static FrameworkElement Create(BlurKind kind, Rect region, double strength)
     {
         var inner = new Image { Stretch = Stretch.Fill };
-        if (kind == BlurKind.Mosaic)
-            RenderOptions.SetBitmapScalingMode(inner, BitmapScalingMode.NearestNeighbor);
-        else
-            inner.Effect = new BlurEffect
-            {
-                Radius = Math.Max(0.1, strength),
-                KernelType = KernelType.Gaussian,
-                RenderingBias = RenderingBias.Performance,
-            };
+        var spec = new BlurSpec(kind, strength);
+        ApplyEffect(inner, spec);
 
         var host = new Canvas
         {
             Width = Math.Max(1, region.Width),
             Height = Math.Max(1, region.Height),
             ClipToBounds = true,
-            Tag = new BlurSpec(kind, strength),
+            Tag = spec,
         };
         host.Children.Add(inner);
         Canvas.SetLeft(host, region.X);
         Canvas.SetTop(host, region.Y);
         return host;
+    }
+
+    /// <summary>Give a region another kind or strength; call <see cref="Resample"/> afterwards.</summary>
+    public static void SetSpec(FrameworkElement host, BlurSpec spec)
+    {
+        if (host is not Canvas { Tag: BlurSpec } c || c.Children.Count == 0 || c.Children[0] is not Image inner) return;
+        c.Tag = spec;
+        ApplyEffect(inner, spec);
+    }
+
+    /// <summary>A Gaussian blur is an effect; a mosaic is a shrunk copy stretched back without smoothing.</summary>
+    private static void ApplyEffect(Image inner, BlurSpec spec)
+    {
+        if (spec.Kind == BlurKind.Mosaic)
+        {
+            inner.Effect = null;
+            RenderOptions.SetBitmapScalingMode(inner, BitmapScalingMode.NearestNeighbor);
+            return;
+        }
+        inner.ClearValue(RenderOptions.BitmapScalingModeProperty);
+        inner.Effect = new BlurEffect
+        {
+            Radius = Math.Max(0.1, spec.Strength),
+            KernelType = KernelType.Gaussian,
+            RenderingBias = RenderingBias.Performance,
+        };
     }
 
     /// <summary>

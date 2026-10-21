@@ -74,7 +74,7 @@ public partial class CaptureOverlayWindow
             VerticalAlignment = VerticalAlignment.Center,
             Value = _magnifyZoom,
         };
-        _magnifyZoomSlider.ValueChanged += (_, e) => _magnifyZoom = e.NewValue;
+        _magnifyZoomSlider.ValueChanged += (_, e) => ChangeMagnify(s => s with { Zoom = e.NewValue });
         _magnifyOptionsPanel.Children.Add(_magnifyZoomSlider);
         _magnifyOptionsPanel.Children.Add(ValueReadout(_magnifyZoomSlider, v => v.ToString("0.0") + "×"));
         _magnifyOptionsPanel.Children.Add(Label(Loc.T("lbl.border")));
@@ -86,24 +86,23 @@ public partial class CaptureOverlayWindow
             VerticalAlignment = VerticalAlignment.Center,
             Value = _magnifyBorderWidth,
         };
-        _magnifyBorderSlider.ValueChanged += (_, e) => _magnifyBorderWidth = e.NewValue;
+        _magnifyBorderSlider.ValueChanged += (_, e) => ChangeMagnify(s => s with { BorderThickness = e.NewValue });
         _magnifyOptionsPanel.Children.Add(_magnifyBorderSlider);
         _magnifyOptionsPanel.Children.Add(ValueReadout(_magnifyBorderSlider, v => v.ToString("0")));
         _magnifyConnectorButton = MakeSmallToggle(Loc.T("magnify.connector"));
-        _magnifyConnectorButton.Click += (_, _) => { _magnifyConnector = !_magnifyConnector; RefreshMagnifyToggles(); };
+        _magnifyConnectorButton.Click += (_, _) => ChangeMagnify(s => s with { Connector = !s.Connector });
         _magnifyShadowButton = MakeSmallToggle(Loc.T("magnify.shadow"));
-        _magnifyShadowButton.Click += (_, _) => { _magnifyShadow = !_magnifyShadow; RefreshMagnifyToggles(); };
+        _magnifyShadowButton.Click += (_, _) => ChangeMagnify(s => s with { Shadow = !s.Shadow });
         _magnifySmoothButton = MakeSmallToggle(Loc.T("magnify.smooth"));
-        _magnifySmoothButton.Click += (_, _) => { _magnifySmooth = !_magnifySmooth; RefreshMagnifyToggles(); };
+        _magnifySmoothButton.Click += (_, _) => ChangeMagnify(s => s with { Smooth = !s.Smooth });
         _magnifyAnnotationsButton = MakeSmallToggle(Loc.T("magnify.withAnnotations"));
-        _magnifyAnnotationsButton.Click += (_, _) => { _magnifyWithAnnotations = !_magnifyWithAnnotations; RefreshMagnifyToggles(); };
+        _magnifyAnnotationsButton.Click += (_, _) => ChangeMagnify(s => s with { IncludeAnnotations = !s.IncludeAnnotations });
         _magnifyOptionsPanel.Children.Add(_magnifyConnectorButton);
         _magnifyOptionsPanel.Children.Add(_magnifyShadowButton);
         _magnifyOptionsPanel.Children.Add(_magnifySmoothButton);
         _magnifyOptionsPanel.Children.Add(_magnifyAnnotationsButton);
         _magnifyOptionsPanel.Children.Add(Label(Loc.T("lbl.color")));
         AddColorSwatches(_magnifyOptionsPanel);
-        RefreshMagnifyToggles();
         ToolbarStack.Children.Add(_magnifyOptionsPanel);
     }
 
@@ -111,24 +110,9 @@ public partial class CaptureOverlayWindow
     {
         var b = MakeSmallToggle(text);
         b.Tag = kind;
-        b.Click += (_, _) => SelectMagnifyShape(kind);
+        b.Click += (_, _) => ChangeMagnify(s => s with { Shape = kind });
         _magnifyShapeButtons.Add(b);
         return b;
-    }
-
-    private void SelectMagnifyShape(ShapeKind kind)
-    {
-        _magnifyShape = kind;
-        foreach (var b in _magnifyShapeButtons)
-            b.Background = (ShapeKind)b.Tag! == kind ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-    }
-
-    private void RefreshMagnifyToggles()
-    {
-        _magnifyConnectorButton.Background = _magnifyConnector ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-        _magnifyShadowButton.Background = _magnifyShadow ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-        _magnifySmoothButton.Background = _magnifySmooth ? Theme.ActiveBrush : Theme.ButtonBgBrush;
-        _magnifyAnnotationsButton.Background = _magnifyWithAnnotations ? Theme.ActiveBrush : Theme.ButtonBgBrush;
     }
 
     private BitmapSource MagnifyBeneath() => _magnifyBeneath ??=

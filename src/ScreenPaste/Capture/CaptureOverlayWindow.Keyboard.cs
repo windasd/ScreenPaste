@@ -117,7 +117,7 @@ public partial class CaptureOverlayWindow
         FramedSourceDragging = _magnifySourceDrag != null || _magnifySourceResize != null,
         Dragging = Mouse.LeftButton == MouseButtonState.Pressed,
         HasDetectedArea = _phase == Phase.Selecting && _detectRect != null,
-        Tool = _tool,
+        Tool = EditingTool,   // Tab and the like act on a selected annotation's kind
         LineStripActive = _strip != null,
     };
 

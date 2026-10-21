@@ -63,8 +63,7 @@ public partial class CaptureOverlayWindow
 
         InsertClone(host, copy, host.Children.Count);
         RecordAdded(host, copy);
-        _selected = copy;
-        UpdateSelectionBox();
+        Select(copy);
     }
 
     /// <summary>Put a copy into its layer, wired and filled like the original.</summary>
@@ -91,8 +90,7 @@ public partial class CaptureOverlayWindow
 
         _clonePending = hit;
         _cloneGrab = p;
-        _selected = hit;
-        UpdateSelectionBox();
+        Select(hit);
         EditLayer.CaptureMouse();
         e.Handled = true;
     }
@@ -119,7 +117,7 @@ public partial class CaptureOverlayWindow
 
         InsertClone(host, copy, host.Children.IndexOf(original) + 1);
         _cloneDrag = copy;
-        _selected = copy;
+        Select(copy);
         var tt = EnsureTranslate(copy);
         _moveDragging = true;
         _moveGrab = _cloneGrab;

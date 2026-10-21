@@ -92,6 +92,20 @@ public sealed class AnnotationClonerTests
     }
 
     [Fact]
+    public void Clone_ALine_KeepsItsPoints_SoTheCopyCanBeEditedToo()
+    {
+        StaRunner.Run(() =>
+        {
+            var spec = new LineSpec(new[] { new Point(10, 10), new Point(90, 40) }, false, true);
+            var original = new Path { Tag = spec, Data = ArrowGeometry.Build(new Point(10, 10), new Point(90, 40), 3, false, true) };
+
+            var copy = Assert.IsType<Path>(AnnotationCloner.Clone(original, Offset, Region));
+
+            Assert.Equal(spec, copy.Tag);
+        });
+    }
+
+    [Fact]
     public void Clone_CommittedText_CopiesTheTextAndStyle_AndStaysALabel()
     {
         StaRunner.Run(() =>

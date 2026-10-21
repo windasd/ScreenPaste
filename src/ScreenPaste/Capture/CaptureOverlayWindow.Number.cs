@@ -50,7 +50,7 @@ public partial class CaptureOverlayWindow
             VerticalAlignment = VerticalAlignment.Center,
             Value = _numberSize,
         };
-        _numberSizeSlider.ValueChanged += (_, e) => _numberSize = e.NewValue;
+        _numberSizeSlider.ValueChanged += (_, e) => ChangeNumber(s => s with { Diameter = e.NewValue });
         _numberOptionsPanel.Children.Add(_numberSizeSlider);
         _numberOptionsPanel.Children.Add(ValueReadout(_numberSizeSlider, v => v.ToString("0")));
 

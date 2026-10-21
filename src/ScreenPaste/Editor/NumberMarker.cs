@@ -44,23 +44,44 @@ public static class NumberMarker
     /// (region-local px).</summary>
     public static FrameworkElement Create(NumberMarkerSpec spec, Point center)
     {
-        var marker = new Grid { Width = spec.Diameter, Height = spec.Diameter, Tag = spec };
-        marker.Children.Add(new Ellipse { Fill = new SolidColorBrush(spec.Fill) });
+        var marker = new Grid();
+        marker.Children.Add(new Ellipse());
         marker.Children.Add(new TextBlock
         {
-            Text = spec.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
             FontFamily = new FontFamily("Segoe UI"),
             FontWeight = FontWeights.Bold,
-            FontSize = FontSizeFor(spec.Diameter, spec.Number),
-            Foreground = new SolidColorBrush(TextColorFor(spec.Fill)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         });
+        Apply(marker, spec, center);
+        return marker;
+    }
+
+    /// <summary>Give a marker another size, colour or number, centred where it was.</summary>
+    public static void SetSpec(FrameworkElement marker, NumberMarkerSpec spec)
+    {
+        if (marker is not Grid { Tag: NumberMarkerSpec old } grid) return;
+        var frame = Frame(default, old.Diameter);
+        var center = new Point(Canvas.GetLeft(grid) - frame.X, Canvas.GetTop(grid) - frame.Y);
+        Apply(grid, spec, center);
+    }
+
+    private static void Apply(Grid marker, NumberMarkerSpec spec, Point center)
+    {
+        marker.Tag = spec;
+        marker.Width = spec.Diameter;
+        marker.Height = spec.Diameter;
+        if (marker.Children[0] is Ellipse circle) circle.Fill = new SolidColorBrush(spec.Fill);
+        if (marker.Children[1] is TextBlock text)
+        {
+            text.Text = spec.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            text.FontSize = FontSizeFor(spec.Diameter, spec.Number);
+            text.Foreground = new SolidColorBrush(TextColorFor(spec.Fill));
+        }
 
         var frame = Frame(center, spec.Diameter);
         Canvas.SetLeft(marker, frame.X);
         Canvas.SetTop(marker, frame.Y);
-        return marker;
     }
 
     public static NumberMarkerSpec? SpecOf(FrameworkElement element) =>
