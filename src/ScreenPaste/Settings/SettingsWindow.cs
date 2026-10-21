@@ -9,9 +9,9 @@ using Forms = System.Windows.Forms;
 namespace ScreenPaste.Settings;
 
 /// <summary>
-/// GUI for app-level settings: language, hotkeys, appearance, startup, save folder.
-/// (Per-tool defaults are adjusted live in the editor toolbar and persist there.) The
-/// hotkey and shortcut rows are <see cref="ShortcutSettingsSection"/>'s.
+/// GUI for app-level settings: language, hotkeys, appearance, startup, save folder. The
+/// capture tools' defaults, which the toolbar also remembers, are <see cref="ToolDefaultsWindow"/>'s,
+/// and the hotkey and shortcut rows <see cref="ShortcutSettingsSection"/>'s.
 /// </summary>
 public sealed class SettingsWindow : Window
 {
@@ -25,7 +25,6 @@ public sealed class SettingsWindow : Window
     private ComboBox _enterAction = null!, _doubleClickAction = null!, _middleClickAction = null!;
     private ComboBox _language = null!;
     private ComboBox _theme = null!;
-    private ComboBox _blurKind = null!;
     private ComboBox _pinDoubleClick = null!;
     private CheckBox _pinZoomAtCursor = null!;
     private ComboBox _recordFormat = null!;
@@ -80,13 +79,11 @@ public sealed class SettingsWindow : Window
         body.Children.Add(Row("", _confirmDiscard));
 
         body.Children.Add(Header(Loc.T("set.annotation")));
-        _blurKind = ValueCombo(new()
-        {
-            ("Gaussian", Loc.T("lbl.gaussian"), null),
-            ("Mosaic", Loc.T("lbl.mosaic"), null),
-        }, _s.BlurKind);
-        body.Children.Add(Row(Loc.T("set.blurKind"), _blurKind));
-        body.Children.Add(Hint(Loc.T("set.blurKindHint")));
+        body.Children.Add(Hint(Loc.T("set.annotationHint")));
+        var toolDefaults = TextButton(Loc.T("set.toolDefaults"), () => new ToolDefaultsWindow(_s) { Owner = this }.ShowDialog());
+        toolDefaults.HorizontalAlignment = HorizontalAlignment.Left;
+        toolDefaults.Margin = new Thickness(0, 2, 0, 2);
+        body.Children.Add(Row("", toolDefaults));
 
         body.Children.Add(Header(Loc.T("set.pins")));
         _pinZoomAtCursor = new CheckBox { IsChecked = _s.PinZoomAtCursor, Content = Loc.T("set.pinZoomAtCursor"), Foreground = Theme.ForegroundBrush, VerticalAlignment = VerticalAlignment.Center };
@@ -180,7 +177,6 @@ public sealed class SettingsWindow : Window
         _s.DoubleClickAction = ComboValue(_doubleClickAction);
         _s.MiddleClickAction = ComboValue(_middleClickAction);
 
-        _s.BlurKind = ComboValue(_blurKind);
         SavePinOptions();
         _s.RecordFormat = ComboValue(_recordFormat);
         _s.RecordAudioSource = ComboValue(_recordAudio);

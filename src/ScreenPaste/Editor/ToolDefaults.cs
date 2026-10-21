@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows.Media;
 using ScreenPaste.Rendering;
 using ScreenPaste.Settings;
@@ -129,6 +130,23 @@ public sealed record ToolDefaults
         s.MagnifySmooth = MagnifySmooth;
         s.MagnifyIncludeAnnotations = MagnifyIncludeAnnotations;
     }
+
+    /// <summary>The values <paramref name="edited"/> changed from <paramref name="start"/>, on
+    /// top of <paramref name="current"/>: what a capture or the Settings window saves, so neither
+    /// puts back what the other saved meanwhile.</summary>
+    public static ToolDefaults Merge(ToolDefaults start, ToolDefaults edited, ToolDefaults current)
+    {
+        var merged = current with { };   // a copy of our own, filled in below
+        foreach (var property in Properties)
+        {
+            var value = property.GetValue(edited);
+            if (!Equals(property.GetValue(start), value)) property.SetValue(merged, value);
+        }
+        return merged;
+    }
+
+    private static readonly PropertyInfo[] Properties =
+        typeof(ToolDefaults).GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
     /// <summary>"#AARRGGBB", as settings.json writes a colour.</summary>
     public static string Hex(Color c) => $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";

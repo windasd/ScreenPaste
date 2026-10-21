@@ -120,6 +120,30 @@ public sealed class ToolDefaultsTests
     }
 
     [Fact]
+    public void Merge_TakesWhatWasEdited_OnTopOfTheValuesSavedMeanwhile()
+    {
+        var start = ToolDefaults.From(new AppSettings());
+        var edited = start with { PenWidth = 10, BlurKind = BlurKind.Mosaic, TextColor = Colors.Blue };
+        var current = start with { PenWidth = 6, TextSize = 40 };   // a capture closed meanwhile
+
+        var merged = ToolDefaults.Merge(start, edited, current);
+
+        Assert.Equal(10, merged.PenWidth);              // edited here: this wins
+        Assert.Equal(BlurKind.Mosaic, merged.BlurKind);
+        Assert.Equal(Colors.Blue, merged.TextColor);
+        Assert.Equal(40, merged.TextSize);              // not edited here: the saved value stays
+    }
+
+    [Fact]
+    public void Merge_WithNothingEdited_KeepsTheValuesSavedMeanwhile()
+    {
+        var start = ToolDefaults.From(new AppSettings());
+        var current = start with { LineWidth = 7, MagnifyZoom = 4 };
+
+        Assert.Equal(current, ToolDefaults.Merge(start, start, current));
+    }
+
+    [Fact]
     public void Equality_TellsWhetherAnythingChanged()
     {
         var settings = new AppSettings();

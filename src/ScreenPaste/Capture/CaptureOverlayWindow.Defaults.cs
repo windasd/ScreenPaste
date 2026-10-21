@@ -98,15 +98,15 @@ public partial class CaptureOverlayWindow
         MagnifyIncludeAnnotations = _magnifyWithAnnotations,
     };
 
-    /// <summary>As the overlay closes: save what this capture changed. Nothing changed writes
-    /// nothing, so a capture never puts back defaults the Settings window set meanwhile.</summary>
+    /// <summary>As the overlay closes: save what this capture changed, and only that, so it
+    /// never puts back defaults the Settings window set meanwhile (<see cref="ToolDefaults.Merge"/>).</summary>
     private void PersistSettings()
     {
         var now = CurrentDefaults();
         var colors = _customColors.Select(ToHex).ToList();
         if (now == _startDefaults && colors.SequenceEqual(_settings.CustomColors)) return;
 
-        now.WriteTo(_settings);
+        ToolDefaults.Merge(_startDefaults, now, ToolDefaults.From(_settings)).WriteTo(_settings);
         _settings.CustomColors = colors;
         _settings.Save();
     }
