@@ -1,6 +1,6 @@
 //! A window's Direct2D render target, created on first draw, resized with the window and
 //! recreated after a device loss. Bitmaps belong to one render target, so callers re-upload
-//! theirs when [`Surface::generation`] changes.
+//! theirs when the generation passed to their paint callback changes.
 
 use screenpaste_core::color::Color;
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, RECT};
@@ -32,11 +32,6 @@ impl Surface {
             target: None,
             generation: 0,
         }
-    }
-
-    /// Bumped every time the render target is (re)created.
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
 
     fn client_size(&self) -> D2D_SIZE_U {

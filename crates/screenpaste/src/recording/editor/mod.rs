@@ -370,34 +370,53 @@ pub(super) fn run_request(window: isize, request: EditorRequest) {
             });
         }
         EditorRequest::PickColor => {
-            let (current, custom) = {
-                let e = editor.borrow();
-                (e.tool_color(), e.custom.clone())
-            };
-            let picked = dialogs::pick_color(hwnd, current, &custom);
-            with_editor(&editor, |e| {
-                e.busy = false;
-                if let Some(c) = picked {
-                    e.color_picked(c);
-                }
-            });
+            let current = editor.borrow().tool_color();
+            let weak = Rc::downgrade(&editor);
+            crate::ui::color_picker::open(
+                crate::ui::color_picker::Request {
+                    rgb: current.with_alpha(255),
+                    opacity: f64::from(current.a) / 255.0,
+                    anchor: None,
+                    owner: Some(hwnd),
+                    // The editor keeps its own swatches.
+                    remember: false,
+                },
+                Box::new(move |picked| {
+                    let Some(editor) = weak.upgrade() else { return };
+                    with_editor(&editor, |e| {
+                        e.busy = false;
+                        if let Some(p) = picked {
+                            e.color_picked(p.rgb);
+                        }
+                    });
+                }),
+            );
         }
         EditorRequest::ConfirmClose => {
-            let (discard, dont_ask) = dialogs::confirm_discard(hwnd);
-            if dont_ask {
-                app::update_settings(|s| s.confirm_discard_edits = false);
-            }
-            let mut close = false;
-            with_editor(&editor, |e| {
-                e.busy = false;
-                if discard {
-                    e.cleanup();
-                    close = true;
-                }
-            });
-            if close {
-                destroy(hwnd);
-            }
+            let weak = Rc::downgrade(&editor);
+            // Themed and non-modal; it saves "don't ask again" itself.
+            crate::ui::confirm_discard::ask(
+                crate::ui::confirm_discard::Request {
+                    title: None,
+                    message: None,
+                    confirm: None,
+                    owner: Some(hwnd),
+                },
+                Box::new(move |discard| {
+                    let Some(editor) = weak.upgrade() else { return };
+                    let mut close = false;
+                    with_editor(&editor, |e| {
+                        e.busy = false;
+                        if discard {
+                            e.cleanup();
+                            close = true;
+                        }
+                    });
+                    if close {
+                        destroy(hwnd);
+                    }
+                }),
+            );
         }
         EditorRequest::ShowError(text) => platform::message_box(Some(hwnd), &text, true),
     }
