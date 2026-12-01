@@ -249,7 +249,11 @@ impl Capture {
                 self.tap_armed = ModifierKeys::NONE;
                 None
             }
-            Event::FocusLost => self.flush(),
+            Event::FocusLost => {
+                // A modifier held while the focus left (Alt+Tab) is no tap when it comes back.
+                self.tap_armed = ModifierKeys::NONE;
+                self.flush()
+            }
         }
     }
 
@@ -543,6 +547,14 @@ mod tests {
             c.on(Event::Up { key: Key::LeftCtrl }, &us),
             Some(ShortcutKey::tap(ModifierKeys::CONTROL))
         );
+    }
+
+    #[test]
+    fn leaving_the_field_disarms_the_tap() {
+        let mut c = Capture::default();
+        down(&mut c, Key::LeftAlt, ModifierKeys::ALT);
+        assert_eq!(c.on(Event::FocusLost, &us), None);
+        assert_eq!(c.on(Event::Up { key: Key::LeftAlt }, &us), None);
     }
 
     #[test]

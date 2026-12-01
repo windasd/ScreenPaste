@@ -21,8 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use super::super::WM_UI_THEME;
 use super::super::theme::{self, Brushes, Fonts, Look, Palette};
+use super::super::{WM_UI_FOCUSED, WM_UI_THEME};
 use super::{At, Form, Kind, Part, line_height};
 use crate::app;
 use crate::win;
@@ -185,6 +185,10 @@ impl Form {
             }
             m if m == WM_UI_THEME => {
                 self.refresh_theme();
+                Some(LRESULT(0))
+            }
+            m if m == WM_UI_FOCUSED => {
+                self.ensure_visible(HWND(wparam.0 as _));
                 Some(LRESULT(0))
             }
             _ => None,

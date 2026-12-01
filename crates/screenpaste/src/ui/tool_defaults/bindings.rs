@@ -33,11 +33,21 @@ impl Slider {
         round6(self.range.min + pos as f64 * self.range.step).clamp(self.range.min, self.range.max)
     }
 
+    /// Where the thumb shows `d`'s value.
+    fn pos_of(&self, d: &ToolDefaults) -> i32 {
+        let pos = (((self.get)(d) - self.range.min) / self.range.step).round() as i32;
+        pos.clamp(0, self.steps())
+    }
+
+    /// The thumb was moved off `d`'s value (a click that leaves it where it was does not
+    /// snap a value that is off the step grid onto it).
+    pub(super) fn moved(&self, d: &ToolDefaults) -> bool {
+        controls::slider_pos(self.hwnd) != self.pos_of(d)
+    }
+
     pub(super) fn show(&self, d: &ToolDefaults) {
-        let v = (self.get)(d);
-        let pos = ((v - self.range.min) / self.range.step).round() as i32;
-        controls::set_slider_pos(self.hwnd, pos.clamp(0, self.steps()));
-        controls::set_text(self.readout, &(self.format)(v));
+        controls::set_slider_pos(self.hwnd, self.pos_of(d));
+        controls::set_text(self.readout, &(self.format)((self.get)(d)));
     }
 }
 

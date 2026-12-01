@@ -23,9 +23,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EN_CHANGE, GetClientRect, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, WM_CLOSE,
-    WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_HSCROLL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONUP, WM_SETFONT,
+    EN_CHANGE, GetClientRect, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_HSCROLL, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETFONT,
 };
 use windows::core::Result;
 
@@ -633,6 +633,8 @@ impl Handler for Picker {
             WM_LBUTTONDOWN => ui.on_button_down(point_of(lparam)),
             WM_MOUSEMOVE => ui.drag_to(point_of(lparam)),
             WM_LBUTTONUP => ui.end_drag(),
+            // The capture was taken away (another window, Alt+Tab): the drag is over.
+            WM_CAPTURECHANGED => ui.drag = None,
             WM_RBUTTONUP => ui.on_right_click(point_of(lparam)),
             WM_HSCROLL if HWND(lparam.0 as _) == ui.slider => ui.on_slider(),
             WM_COMMAND => {

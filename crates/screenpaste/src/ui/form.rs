@@ -13,9 +13,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BeginDeferWindowPos, CB_SETITEMHEIGHT, DeferWindowPos, EndDeferWindowPos, GetClientRect,
-    SM_CXVSCROLL, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW,
-    SetWindowPos, WM_SETFONT,
+    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetClientRect, SM_CXVSCROLL,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetWindowPos,
+    WM_SETFONT,
 };
 
 use super::layout::{self, Cell, Item, Width};
@@ -444,14 +444,40 @@ impl Form {
 
     /// Move every control where `placed` says, showing it; hide the rest.
     fn apply(&self) {
+        // A combo box's selection field is as tall as the row (the window height is that
+        // and its drop-down list); set only when it changes, as it repaints the box.
+        for c in self.controls.iter().filter(|c| c.kind == Kind::Combo) {
+            if let Some(r) = self.placed.get(&(c.hwnd.0 as isize)) {
+                super::controls::set_field_height(c.hwnd, r.height - 6);
+            }
+        }
+        // One batch per parent: DeferWindowPos wants the windows of a batch to share one.
+        let top = self.hwnd;
+        self.apply_batch(
+            self.controls
+                .iter()
+                .filter(|c| self.parent_of(c.part) == top),
+        );
+        if self.body.is_some() {
+            self.apply_batch(
+                self.controls
+                    .iter()
+                    .filter(|c| self.parent_of(c.part) != top),
+            );
+        }
+    }
+
+    fn apply_batch<'a>(&self, controls: impl Iterator<Item = &'a Control>) {
+        let controls: Vec<&Control> = controls.collect();
         let drop_down = self.px(DROP_DOWN);
-        // SAFETY: batching moves of our own child windows; a failed batch is abandoned.
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        // SAFETY: batching moves of our own child windows of one parent; a failed batch is
+        // abandoned.
         unsafe {
-            let Ok(mut batch) = BeginDeferWindowPos(self.controls.len() as i32) else {
+            let Ok(mut batch) = BeginDeferWindowPos(controls.len() as i32) else {
                 return;
             };
-            for c in &self.controls {
-                let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            for c in controls {
                 let next = match self.placed.get(&(c.hwnd.0 as isize)) {
                     Some(r) => {
                         let y = if c.part == Part::Body && self.body.is_some() {
@@ -459,33 +485,18 @@ impl Form {
                         } else {
                             r.y
                         };
-                        let h = if c.kind == Kind::Combo {
-                            SendMessageW(
-                                c.hwnd,
-                                CB_SETITEMHEIGHT,
-                                Some(WPARAM(usize::MAX)),
-                                Some(LPARAM((r.height - 6).max(1) as isize)),
-                            );
-                            r.height + drop_down
-                        } else {
-                            r.height
-                        };
-                        DeferWindowPos(
-                            batch,
-                            c.hwnd,
-                            None,
-                            r.x,
-                            y,
-                            r.width,
-                            h,
-                            flags | SWP_SHOWWINDOW,
-                        )
+                        let h = r.height + if c.kind == Kind::Combo { drop_down } else { 0 };
+                        let show = flags | SWP_SHOWWINDOW;
+                        DeferWindowPos(batch, c.hwnd, None, r.x, y, r.width, h, show)
                     }
                     None => DeferWindowPos(batch, c.hwnd, None, 0, 0, 0, 0, flags | SWP_HIDEWINDOW),
                 };
                 match next {
                     Ok(b) => batch = b,
-                    Err(_) => return,
+                    Err(e) => {
+                        crate::app::log_error(&format!("laying out a window failed: {e}"));
+                        return;
+                    }
                 }
             }
             let _ = EndDeferWindowPos(batch);

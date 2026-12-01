@@ -30,7 +30,7 @@ use super::color_picker::{self, Picked};
 use super::controls::{self, Choice, IDCANCEL, IDOK};
 use super::form::{At, Form, Kind, Part};
 use super::layout::{Cell, Item};
-use super::{Frame, WM_UI_PICKED, Which, WindowRef, spectrum, theme};
+use super::{Frame, SIZE_MINIMIZED, WM_UI_PICKED, Which, WindowRef, spectrum, theme};
 use crate::app;
 use crate::win::window::{ClassSpec, Handler};
 
@@ -594,7 +594,11 @@ impl Ui {
     }
 
     fn on_slider(&mut self, from: HWND) {
-        if let Some(s) = self.sliders.iter().find(|s| s.hwnd == from) {
+        if let Some(s) = self
+            .sliders
+            .iter()
+            .find(|s| s.hwnd == from && s.moved(&self.values))
+        {
             let v = s.value();
             controls::set_text(s.readout, &(s.format)(v));
             let mut next = self.values.clone();
@@ -703,7 +707,8 @@ impl Handler for ToolDefaultsWindow {
                 let picked = unsafe { super::take_posted::<(usize, Picked)>(lparam) };
                 ui.picked(picked.0, picked.1);
             }
-            WM_SIZE => ui.relayout(),
+            // Minimized, the client area is empty: nothing to lay out.
+            WM_SIZE if wparam.0 != SIZE_MINIMIZED => ui.relayout(),
             WM_GETMINMAXINFO => {
                 // SAFETY: WM_GETMINMAXINFO's lParam points to a MINMAXINFO to fill in.
                 let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };

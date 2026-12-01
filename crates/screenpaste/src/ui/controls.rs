@@ -17,13 +17,14 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_NOTIFY, BS_PUSHBUTTON,
-    CB_ADDSTRING, CB_GETCURSEL, CB_INSERTSTRING, CB_RESETCONTENT, CB_SETCURSEL, CBS_DROPDOWNLIST,
-    CW_USEDEFAULT, CreateWindowExW, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, GetParent, HMENU,
-    SendMessageW, SetWindowTextW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WM_CTLCOLORBTN,
-    WM_CTLCOLORDLG, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORMSGBOX, WM_CTLCOLORSCROLLBAR,
-    WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_HSCROLL, WM_MOUSEWHEEL, WM_NOTIFY,
-    WM_SETFONT, WM_VSCROLL, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
-    WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    CB_ADDSTRING, CB_GETCURSEL, CB_GETITEMHEIGHT, CB_INSERTSTRING, CB_RESETCONTENT, CB_SETCURSEL,
+    CB_SETITEMHEIGHT, CBS_DROPDOWNLIST, CW_USEDEFAULT, CreateWindowExW, ES_AUTOHSCROLL,
+    ES_MULTILINE, ES_READONLY, GetParent, HMENU, IsWindowVisible, SendMessageW, SetWindowTextW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORDLG, WM_CTLCOLOREDIT,
+    WM_CTLCOLORLISTBOX, WM_CTLCOLORMSGBOX, WM_CTLCOLORSCROLLBAR, WM_CTLCOLORSTATIC, WM_DRAWITEM,
+    WM_ERASEBKGND, WM_HSCROLL, WM_MOUSEWHEEL, WM_NOTIFY, WM_SETFONT, WM_SETREDRAW, WM_VSCROLL,
+    WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_EX_TOPMOST, WS_POPUP,
+    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, Result, w};
 
@@ -37,7 +38,6 @@ pub const IDCANCEL: i32 = 2;
 
 const SS_NOPREFIX: u32 = 0x80;
 const TBS_NOTICKS: u32 = 0x10;
-const TBS_TRANSPARENTBKGND: u32 = 0x1000;
 const TBM_GETPOS: u32 = 0x0400;
 
 /// Register the common control classes this module creates (once per process is enough;
@@ -250,7 +250,7 @@ impl Form {
 
     /// A horizontal trackbar over `min..=max`, at `pos`.
     pub fn slider(&mut self, part: Part, min: i32, max: i32, pos: i32) -> Result<HWND> {
-        let style = TBS_NOTICKS | TBS_TRANSPARENTBKGND | WS_TABSTOP.0;
+        let style = TBS_NOTICKS | WS_TABSTOP.0;
         let hwnd = self.create(
             part,
             Kind::Slider,
@@ -355,11 +355,30 @@ pub fn text(hwnd: HWND) -> String {
     String::from_utf16_lossy(&theme::window_text(hwnd))
 }
 
+/// Change a visible control without letting it repaint at once: a control repaints itself
+/// during the change and asks its parent for its colours (`WM_CTLCOLOR*`, `NM_CUSTOMDRAW`)
+/// with a sent message, which the parent's handler (usually the one making the change) would
+/// not see. The repaint is left to the message loop instead.
+fn quietly(hwnd: HWND, change: impl FnOnce()) {
+    // SAFETY: plain messages to our own control; WM_SETREDRAW is turned back on before
+    // returning, and only for a visible control (it sets WS_VISIBLE when it does).
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            change();
+            return;
+        }
+        SendMessageW(hwnd, WM_SETREDRAW, Some(WPARAM(0)), None);
+        change();
+        SendMessageW(hwnd, WM_SETREDRAW, Some(WPARAM(1)), None);
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+}
+
 pub fn set_text(hwnd: HWND, text: &str) {
     // SAFETY: setting the text of our own control.
-    unsafe {
+    quietly(hwnd, || unsafe {
         let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
-    }
+    });
 }
 
 pub fn is_checked(hwnd: HWND) -> bool {
@@ -370,14 +389,14 @@ pub fn is_checked(hwnd: HWND) -> bool {
 pub fn set_checked(hwnd: HWND, checked: bool) {
     let state = if checked { BST_CHECKED } else { BST_UNCHECKED };
     // SAFETY: setting our own check box.
-    unsafe {
+    quietly(hwnd, || unsafe {
         SendMessageW(hwnd, BM_SETCHECK, Some(WPARAM(state.0 as usize)), None);
-    }
+    });
 }
 
 pub fn set_combo_items(hwnd: HWND, items: &[String]) {
     // SAFETY: filling our own combo box; each string outlives its message.
-    unsafe {
+    quietly(hwnd, || unsafe {
         SendMessageW(hwnd, CB_RESETCONTENT, None, None);
         for item in items {
             let text = HSTRING::from(item.as_str());
@@ -387,6 +406,25 @@ pub fn set_combo_items(hwnd: HWND, items: &[String]) {
                 None,
                 Some(LPARAM(text.as_ptr() as isize)),
             );
+        }
+    });
+}
+
+/// Make a combo box's selection field `height` px tall (when it is not already).
+pub(super) fn set_field_height(hwnd: HWND, height: i32) {
+    let height = height.max(1) as isize;
+    // SAFETY: querying and sizing our own combo box's selection field (wParam -1).
+    unsafe {
+        let now = SendMessageW(hwnd, CB_GETITEMHEIGHT, Some(WPARAM(usize::MAX)), None).0;
+        if now != height {
+            quietly(hwnd, || {
+                SendMessageW(
+                    hwnd,
+                    CB_SETITEMHEIGHT,
+                    Some(WPARAM(usize::MAX)),
+                    Some(LPARAM(height)),
+                );
+            });
         }
     }
 }
@@ -400,9 +438,9 @@ pub fn combo_index(hwnd: HWND) -> Option<usize> {
 
 pub fn set_combo_index(hwnd: HWND, index: usize) {
     // SAFETY: selecting in our own combo box (no CBN_SELCHANGE is sent).
-    unsafe {
+    quietly(hwnd, || unsafe {
         SendMessageW(hwnd, CB_SETCURSEL, Some(WPARAM(index)), None);
-    }
+    });
 }
 
 pub fn slider_pos(hwnd: HWND) -> i32 {
@@ -412,21 +450,21 @@ pub fn slider_pos(hwnd: HWND) -> i32 {
 
 pub fn set_slider_pos(hwnd: HWND, pos: i32) {
     // SAFETY: moving our own trackbar's thumb (no notification is sent).
-    unsafe {
+    quietly(hwnd, || unsafe {
         SendMessageW(
             hwnd,
             TBM_SETPOS,
             Some(WPARAM(1)),
             Some(LPARAM(pos as isize)),
         );
-    }
+    });
 }
 
 pub fn enable(hwnd: HWND, enabled: bool) {
     // SAFETY: enabling or disabling our own control.
-    unsafe {
+    quietly(hwnd, || unsafe {
         let _ = EnableWindow(hwnd, enabled);
-    }
+    });
 }
 
 pub fn is_enabled(hwnd: HWND) -> bool {
@@ -505,15 +543,16 @@ impl<T: PartialEq> Choice<T> {
     /// Add an item at the top (a saved font that is not installed).
     pub fn insert_first(&mut self, value: T, text: &str) {
         let wide = HSTRING::from(text);
+        let hwnd = self.hwnd;
         // SAFETY: inserting into our own combo box; the string outlives the message.
-        unsafe {
+        quietly(hwnd, || unsafe {
             SendMessageW(
-                self.hwnd,
+                hwnd,
                 CB_INSERTSTRING,
                 Some(WPARAM(0)),
                 Some(LPARAM(wide.as_ptr() as isize)),
             );
-        }
+        });
         self.values.insert(0, value);
     }
 }

@@ -6,6 +6,7 @@
 use std::fmt;
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use screenpaste_core::settings::loc;
 use serde_json::Value;
@@ -147,14 +148,29 @@ pub fn installer_path() -> PathBuf {
 
 /// Download the installer at `url` in the background; `to` gets
 /// [`WM_UI_DOWNLOADED`] with a `Result<PathBuf, String>`.
+/// One download at a time: they all write the same file (a window closed mid-download
+/// and opened again would otherwise start a second one into it).
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn download(url: String, to: WindowRef) {
+    if DOWNLOADING.swap(true, Ordering::AcqRel) {
+        to.post(
+            WM_UI_DOWNLOADED,
+            Err::<PathBuf, String>("a download is already running".to_owned()),
+        );
+        return;
+    }
     let spawned = std::thread::Builder::new()
         .name("update-download".to_owned())
         .spawn(move || {
-            to.post(WM_UI_DOWNLOADED, download_to_file(&url));
+            let result = download_to_file(&url);
+            DOWNLOADING.store(false, Ordering::Release);
+            to.post(WM_UI_DOWNLOADED, result);
         });
     if let Err(e) = spawned {
+        DOWNLOADING.store(false, Ordering::Release);
         app::log_error(&format!("update download: {e}"));
+        to.post(WM_UI_DOWNLOADED, Err::<PathBuf, String>(e.to_string()));
     }
 }
 

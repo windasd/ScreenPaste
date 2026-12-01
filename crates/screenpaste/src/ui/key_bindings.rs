@@ -27,7 +27,7 @@ use super::controls;
 use super::form::{At, Form, Kind, Part};
 use super::keys::{self, Mode};
 use super::shortcut_section::warning_text;
-use super::{Frame, WM_UI_KEYBOX, WM_UI_KEYS_SAVED, Which};
+use super::{Frame, SIZE_MINIMIZED, WM_UI_KEYBOX, WM_UI_KEYS_SAVED, Which};
 use crate::app::{self, AppCommand};
 use crate::win::window::{ClassSpec, Handler};
 
@@ -352,7 +352,8 @@ impl Handler for KeyBindings {
                 ui.update_warning();
                 ui.relayout();
             }
-            WM_SIZE => ui.relayout(),
+            // Minimized, the client area is empty: nothing to lay out.
+            WM_SIZE if wparam.0 != SIZE_MINIMIZED => ui.relayout(),
             WM_GETMINMAXINFO => {
                 // SAFETY: WM_GETMINMAXINFO's lParam points to a MINMAXINFO to fill in.
                 let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };

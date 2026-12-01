@@ -35,11 +35,11 @@ use std::rc::Rc;
 
 use screenpaste_core::geom::PixelRect;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GA_ROOT, GetAncestor, GetCursorPos, GetWindowRect, HWND_MESSAGE,
-    IsDialogMessageW, IsIconic, IsWindow, MSG, PostMessageW, SW_RESTORE, SW_SHOW,
-    SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WS_CAPTION,
+    IsDialogMessageW, IsIconic, IsWindow, MSG, PostMessageW, SW_RESTORE, SW_SHOW, SendMessageW,
+    SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_KEYDOWN, WS_CAPTION,
     WS_CLIPCHILDREN, WS_EX_CONTROLPARENT, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -61,6 +61,10 @@ pub(crate) const WM_UI_CHECKED: u32 = WM_APP + 0x104;
 pub(crate) const WM_UI_DOWNLOADED: u32 = WM_APP + 0x105;
 /// A colour was picked for a swatch: `lParam` is a `Box<(usize, color_picker::Picked)>`.
 pub(crate) const WM_UI_PICKED: u32 = WM_APP + 0x107;
+/// `WM_SIZE`'s wParam for a minimized window.
+pub(crate) const SIZE_MINIMIZED: usize = 1;
+/// The focus moved with Tab: `wParam` is the control that has it (sent to its window).
+pub(crate) const WM_UI_FOCUSED: u32 = WM_APP + 0x108;
 /// Run the calls [`defer`] queued.
 const WM_UI_DEFER: u32 = WM_APP + 0x106;
 
@@ -137,7 +141,22 @@ pub fn translate_dialog_message(msg: &MSG) -> bool {
         return false;
     }
     // SAFETY: as above; IsDialogMessage dispatches the message itself when it takes it.
-    unsafe { IsDialogMessageW(root, msg).as_bool() }
+    let taken = unsafe { IsDialogMessageW(root, msg).as_bool() };
+    if taken && msg.message == WM_KEYDOWN && msg.wParam.0 == usize::from(VK_TAB.0) {
+        // Tab moved the focus: the window scrolls the control into view (a slider or a
+        // link says nothing itself when it gets the focus).
+        // SAFETY: telling our own window, outside any of its handlers, where the focus is.
+        unsafe {
+            let focus = GetFocus();
+            SendMessageW(
+                root,
+                WM_UI_FOCUSED,
+                Some(WPARAM(focus.0 as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+    }
+    taken
 }
 
 /// The theme setting changed: every open window follows it.
@@ -250,14 +269,19 @@ fn start_point(owner: Option<HWND>) -> (i32, i32) {
 /// Show a built window, bring it to the front and focus `focus` (outside any handler, so
 /// the window's own handler sees the messages this sends).
 pub(crate) fn show(hwnd: HWND, focus: Option<HWND>) {
-    // SAFETY: showing and focusing our own window.
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
-        if let Some(f) = focus {
-            let _ = SetFocus(Some(f));
+    // Deferred: opened from another window's handler (the settings window opening the key
+    // bindings, the overlay opening the colour picker), that window would not hear that it
+    // was deactivated.
+    defer(move || {
+        // SAFETY: showing and focusing our own window (a closed one ignores it).
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+            if let Some(f) = focus {
+                let _ = SetFocus(Some(f));
+            }
         }
-    }
+    });
 }
 
 /// Destroy one of our windows (its handler must already have done its cleanup: messages
@@ -317,7 +341,17 @@ pub(crate) fn defer(call: impl FnOnce() + 'static) {
         Ok(h) => unsafe {
             let _ = PostMessageW(Some(h), WM_UI_DEFER, WPARAM(0), LPARAM(0));
         },
-        Err(e) => crate::app::log_error(&format!("deferring a UI call failed: {e}")),
+        Err(e) => {
+            // Without the sink nothing would ever run them: run them now instead.
+            crate::app::log_error(&format!("deferring a UI call failed: {e}"));
+            run_deferred();
+        }
+    }
+}
+
+fn run_deferred() {
+    while let Some(call) = DEFERRED.with(|d| d.borrow_mut().pop_front()) {
+        call();
     }
 }
 
@@ -327,9 +361,7 @@ impl Handler for Sink {
     fn handle(&mut self, _: HWND, msg: u32, _: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
             WM_UI_DEFER => {
-                while let Some(call) = DEFERRED.with(|d| d.borrow_mut().pop_front()) {
-                    call();
-                }
+                run_deferred();
                 Some(LRESULT(0))
             }
             WM_UI_CHECKED => {
