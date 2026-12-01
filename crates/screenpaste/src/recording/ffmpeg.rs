@@ -2,6 +2,7 @@
 //! `FFmpegEncoder`): raw frames go to its stdin, mixed PCM to a named pipe, and the tail of
 //! its stderr is kept for diagnosing a failed encode.
 
+use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -23,27 +24,59 @@ const STDERR_TAIL_BYTES: usize = 4096;
 const FINISH_TIMEOUT: Duration = Duration::from_secs(120);
 const EXIT_POLL: Duration = Duration::from_millis(50);
 
-/// The bundled ffmpeg (`ffmpeg\ffmpeg.exe`, then `ffmpeg.exe`, next to the app), else the
-/// first `ffmpeg.exe` on PATH; `None` when there is none.
+/// Names the ffmpeg to use, overriding the search: the path of `ffmpeg.exe` itself or of the
+/// folder holding it. Meant for development: `scripts/fetch-ffmpeg.ps1` downloads ffmpeg into
+/// `src/ScreenPaste/ffmpeg/`, where a `cargo run` build (in `target\debug`) cannot find it,
+/// so point this variable there (`$env:SCREENPASTE_FFMPEG = "src\ScreenPaste\ffmpeg"`).
+pub(super) const FFMPEG_ENV_VAR: &str = "SCREENPASTE_FFMPEG";
+
+/// The ffmpeg to run, the first of [`candidates`] that exists; `None` when there is none.
 pub(super) fn locate() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    let bundled = exe_dir.into_iter().flat_map(|dir| {
-        [
-            dir.join("ffmpeg").join("ffmpeg.exe"),
-            dir.join("ffmpeg.exe"),
-        ]
-    });
-    let on_path: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| {
-            std::env::split_paths(&path)
+    candidates(
+        std::env::var_os(FFMPEG_ENV_VAR).as_deref(),
+        exe_dir.as_deref(),
+        std::env::var_os("PATH").as_deref(),
+    )
+    .into_iter()
+    .find(|candidate| candidate.is_file())
+}
+
+/// Where ffmpeg is looked for, in order: the [`FFMPEG_ENV_VAR`] override (the file, or
+/// `ffmpeg.exe` in the folder it names), the bundled copy next to the app
+/// (`ffmpeg\ffmpeg.exe`, then `ffmpeg.exe`), then `ffmpeg.exe` in each PATH folder.
+fn candidates(
+    override_path: Option<&OsStr>,
+    exe_dir: Option<&Path>,
+    path_var: Option<&OsStr>,
+) -> Vec<PathBuf> {
+    let mut list = Vec::new();
+    if let Some(given) = override_path.filter(|p| !p.is_empty()) {
+        let given = PathBuf::from(given);
+        let names_exe = given
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+        if names_exe {
+            list.push(given);
+        } else {
+            list.push(given.join("ffmpeg.exe"));
+            list.push(given);
+        }
+    }
+    if let Some(dir) = exe_dir {
+        list.push(dir.join("ffmpeg").join("ffmpeg.exe"));
+        list.push(dir.join("ffmpeg.exe"));
+    }
+    if let Some(path) = path_var {
+        list.extend(
+            std::env::split_paths(path)
                 .filter(|dir| !dir.as_os_str().is_empty())
-                .map(|dir| dir.join("ffmpeg.exe"))
-                .collect()
-        })
-        .unwrap_or_default();
-    bundled.chain(on_path).find(|candidate| candidate.is_file())
+                .map(|dir| dir.join("ffmpeg.exe")),
+        );
+    }
+    list
 }
 
 /// An ffmpeg command with `args` that opens no console window.
@@ -193,5 +226,43 @@ impl Encoder {
             )),
             None => Err(format!("ffmpeg did not finish in time:\n{diagnostics}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_override_comes_first_as_a_file_or_a_folder() {
+        let exe = Path::new(r"C:\App");
+        let path = OsStr::new(r"C:\Bin;;D:\Tools");
+        let list = candidates(Some(OsStr::new(r"E:\ff\ffmpeg.EXE")), Some(exe), Some(path));
+        assert_eq!(list[0], PathBuf::from(r"E:\ff\ffmpeg.EXE"));
+        assert_eq!(list[1], PathBuf::from(r"C:\App\ffmpeg\ffmpeg.exe"));
+        let folder = candidates(Some(OsStr::new(r"E:\ff")), None, None);
+        assert_eq!(
+            folder,
+            vec![PathBuf::from(r"E:\ff\ffmpeg.exe"), PathBuf::from(r"E:\ff")]
+        );
+    }
+
+    #[test]
+    fn without_an_override_the_bundled_copy_precedes_path() {
+        let list = candidates(
+            Some(OsStr::new("")),
+            Some(Path::new(r"C:\App")),
+            Some(OsStr::new(r"C:\Bin;;D:\Tools")),
+        );
+        assert_eq!(
+            list,
+            vec![
+                PathBuf::from(r"C:\App\ffmpeg\ffmpeg.exe"),
+                PathBuf::from(r"C:\App\ffmpeg.exe"),
+                PathBuf::from(r"C:\Bin\ffmpeg.exe"),
+                PathBuf::from(r"D:\Tools\ffmpeg.exe"),
+            ]
+        );
+        assert!(candidates(None, None, None).is_empty());
     }
 }
