@@ -154,6 +154,11 @@ pub struct AppSettings {
     // ---- Output ----
     /// Empty until the app fills in `<My Pictures>\ScreenPaste` ([`AppSettings::ensure_save_directory`]).
     pub save_directory: String,
+
+    /// Properties this version does not know (written by a newer app), kept so saving does
+    /// not drop them.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for AppSettings {
@@ -244,6 +249,7 @@ impl Default for AppSettings {
             record_skip_editor: false,
             check_update_on_startup: true,
             save_directory: String::new(),
+            extra: serde_json::Map::new(),
         }
     }
 }
@@ -307,6 +313,9 @@ mod tests {
         // missing values keep their defaults
         assert_eq!(s.record_hotkey, "F2");
         assert!(s.line_arrow_end);
+        // unknown properties survive a save
+        assert_eq!(s.extra["SomethingNewer"], 42);
+        assert!(s.to_json().contains("\"SomethingNewer\": 42"));
     }
 
     #[test]
