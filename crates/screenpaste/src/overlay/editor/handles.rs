@@ -152,6 +152,17 @@ impl Editor {
         }
     }
 
+    /// Pull every magnifier's framed source back inside the region (after the region
+    /// changed), as the C# overlay did; not an undo step of its own.
+    pub fn clamp_magnifier_sources(&mut self) {
+        let region = self.region;
+        for a in &mut self.doc.list {
+            if let AnnotationKind::Magnify { spec, .. } = &mut a.kind {
+                spec.source = handle_geometry::clamp_into(spec.source, region, MIN_MAGNIFY_SOURCE);
+            }
+        }
+    }
+
     /// The handle drag is over: one undo step, if it changed anything. A number marker's new
     /// size becomes the tool's, as its slider's would.
     pub(super) fn finish_handle(

@@ -389,7 +389,7 @@ impl Overlay {
 
     /// Lay the toolbar out again for the current state (editing only).
     pub(super) fn relayout_toolbar(&mut self) {
-        if self.phase != Phase::Editing {
+        if self.phase != Phase::Editing || self.toolbar_hidden {
             self.toolbar = None;
             return;
         }

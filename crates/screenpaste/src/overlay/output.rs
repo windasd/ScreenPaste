@@ -225,9 +225,8 @@ impl Overlay {
     /// Space: hide the toolbar to see what it covers, or bring it back below the area.
     pub(super) fn toggle_toolbar(&mut self) {
         self.toolbar_hidden = !self.toolbar_hidden;
-        if !self.toolbar_hidden {
-            self.place_toolbar();
-        }
+        self.toolbar = None; // back below the area when it shows again
+        self.relayout_toolbar();
     }
 }
 

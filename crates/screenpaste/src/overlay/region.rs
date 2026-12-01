@@ -72,6 +72,7 @@ impl Overlay {
         self.editor.finish_strip(); // its points stay where they were drawn
         self.selection = r;
         self.editor.set_region(r);
+        self.editor.clamp_magnifier_sources();
         self.place_toolbar();
         self.invalidate();
     }

@@ -292,3 +292,32 @@ fn width_steps_follow_the_editing_tool() {
     e.tool = ToolKind::Sticker;
     assert!(e.step_width(1).is_none());
 }
+
+#[test]
+fn ctrl_z_in_the_box_takes_back_a_run_of_typing_then_gives_up() {
+    let mut e = editor(ToolKind::Text);
+    e.press(p(5.0, 5.0), false, false, false);
+    for c in "ab".chars() {
+        e.type_char(c);
+    }
+    let t = e.text.as_mut().expect("the text tool opened a box");
+    assert!(t.key(Key::Back, false));
+    assert!(t.undo_typing());
+    assert_eq!(t.text, "ab");
+    assert!(t.undo_typing());
+    assert_eq!(t.text, "");
+    assert!(!t.undo_typing());
+}
+
+#[test]
+fn magnifier_sources_are_pulled_back_into_a_smaller_region() {
+    let mut e = editor(ToolKind::Magnify);
+    drag(&mut e, p(400.0, 400.0), p(450.0, 450.0));
+    e.set_region(Rect::new(0.0, 0.0, 300.0, 300.0));
+    e.clamp_magnifier_sources();
+    let source = match &e.doc.list[0].kind {
+        AnnotationKind::Magnify { spec, .. } => spec.source,
+        _ => unreachable!("a magnifier was drawn"),
+    };
+    assert!(Rect::new(0.0, 0.0, 300.0, 300.0).contains_rect(&source));
+}

@@ -15,6 +15,7 @@ use crate::gfx::paint::{Font, caret_position, measure_text};
 const BOX_PAD: f64 = 3.0;
 /// The narrowest the box is (C# `MinWidth = 40`).
 const MIN_BOX_WIDTH: f64 = 40.0;
+const NEWLINE: char = '\n';
 
 /// Text being typed, committed as a text annotation when done.
 pub(in crate::overlay) struct TextEdit {
@@ -25,9 +26,50 @@ pub(in crate::overlay) struct TextEdit {
     pub style: TextStyle,
     /// The annotation being typed again (double-click), with its index, put back on commit.
     pub replacing: Option<(usize, Annotation)>,
+    /// The box's own undo (Ctrl+Z while typing): the text and caret before each edit, a run
+    /// of typed characters being one step.
+    undo: Vec<(String, usize)>,
+    typing_run: bool,
 }
 
 impl TextEdit {
+    pub fn new(
+        origin: Point,
+        text: String,
+        style: TextStyle,
+        replacing: Option<(usize, Annotation)>,
+    ) -> TextEdit {
+        TextEdit {
+            origin,
+            caret: text.chars().count(),
+            text,
+            style,
+            replacing,
+            undo: Vec::new(),
+            typing_run: false,
+        }
+    }
+
+    /// Remember the text before an edit; consecutive typed characters share one step.
+    fn snapshot(&mut self, typing: bool) {
+        if !(typing && self.typing_run) {
+            self.undo.push((self.text.clone(), self.caret));
+        }
+        self.typing_run = typing;
+    }
+
+    /// Ctrl+Z in the box: take back the last edit. False when there is nothing left to take
+    /// back, so the overlay's undo runs instead.
+    pub fn undo_typing(&mut self) -> bool {
+        let Some((text, caret)) = self.undo.pop() else {
+            return false;
+        };
+        self.text = text;
+        self.caret = caret;
+        self.typing_run = false;
+        true
+    }
+
     fn font(&self) -> Font<'_> {
         font_of(&self.style)
     }
@@ -91,6 +133,12 @@ impl TextEdit {
             .chars()
             .filter(|c| *c == '\n' || !c.is_control())
             .collect();
+        if clean.is_empty() {
+            return;
+        }
+        let mut chars = clean.chars();
+        let typing = matches!((chars.next(), chars.next()), (Some(c), None) if c != NEWLINE);
+        self.snapshot(typing);
         self.text.insert_str(at, &clean);
         self.caret += clean.chars().count();
     }
@@ -100,6 +148,7 @@ impl TextEdit {
         match key {
             Key::Back => {
                 if self.caret > 0 {
+                    self.snapshot(false);
                     let at = self.byte_at(self.caret - 1);
                     self.text.remove(at);
                     self.caret -= 1;
@@ -107,14 +156,20 @@ impl TextEdit {
             }
             Key::Delete => {
                 if self.caret < self.char_count() {
+                    self.snapshot(false);
                     let at = self.byte_at(self.caret);
                     self.text.remove(at);
                 }
             }
-            Key::Left => self.caret = self.caret.saturating_sub(1),
-            Key::Right => self.caret = (self.caret + 1).min(self.char_count()),
-            Key::Home => self.caret = self.line_start(),
-            Key::End => self.caret = self.line_end(),
+            Key::Left | Key::Right | Key::Home | Key::End => {
+                self.typing_run = false;
+                self.caret = match key {
+                    Key::Left => self.caret.saturating_sub(1),
+                    Key::Right => (self.caret + 1).min(self.char_count()),
+                    Key::Home => self.line_start(),
+                    _ => self.line_end(),
+                };
+            }
             Key::Return if shift => self.insert("\n"),
             _ => return false,
         }
@@ -188,13 +243,12 @@ impl Editor {
     /// A click with the text tool: a new box there, in the tool's look.
     pub fn start_text(&mut self, at: Point) {
         self.commit_text();
-        self.text = Some(TextEdit {
-            origin: at,
-            text: String::new(),
-            caret: 0,
-            style: self.tool_text_style(),
-            replacing: None,
-        });
+        self.text = Some(TextEdit::new(
+            at,
+            String::new(),
+            self.tool_text_style(),
+            None,
+        ));
     }
 
     /// A double-click on text: type it again, with the text tool.
@@ -217,13 +271,12 @@ impl Editor {
             self.doc.list.insert(index, old);
             return;
         };
-        self.text = Some(TextEdit {
-            origin: *origin,
-            caret: text.chars().count(),
-            text: text.clone(),
-            style: style.clone(),
-            replacing: Some((index, old.clone())),
-        });
+        self.text = Some(TextEdit::new(
+            *origin,
+            text.clone(),
+            style.clone(),
+            Some((index, old.clone())),
+        ));
     }
 
     /// A typed character (WM_CHAR) while the box is open.

@@ -205,6 +205,9 @@ impl Overlay {
         let Some(t) = &mut self.editor.text else {
             return false;
         };
+        if modifiers == ModifierKeys::CONTROL && key == Key::Z {
+            return t.undo_typing(); // nothing left: the overlay's undo
+        }
         if modifiers == ModifierKeys::CONTROL && key == Key::V {
             if let Some(crate::win::clipboard::ClipContent::Text(text)) =
                 crate::win::clipboard::read(Some(self.hwnd))
