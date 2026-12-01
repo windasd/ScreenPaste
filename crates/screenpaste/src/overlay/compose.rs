@@ -175,8 +175,14 @@ impl Overlay {
         ) {
             Ok(img) => Some(img),
             Err(e) => {
-                app::log_error(&format!("composing the capture failed: {}", e.message()));
-                self.shot.crop(PixelRect::rounded(&self.selection))
+                // Never export the area without its annotations: the capture stays open.
+                let text = format!("composing the capture failed: {}", e.message());
+                app::log_error(&text);
+                app::post(app::AppCommand::Balloon {
+                    text,
+                    icon: crate::win::tray::BalloonIcon::Error,
+                });
+                None
             }
         }
     }
@@ -213,7 +219,17 @@ impl Overlay {
             .as_ref()
             .is_some_and(|s| s.key == key && (s.with_blur.is_some() || !has_magnifier));
         if !fresh {
-            self.sampled = self.sample(key, area, has_magnifier);
+            // When sampling fails the blurs and magnifiers fall back to the bare screenshot,
+            // kept for this key so a failure is not retried on every paint.
+            let made = self.sample(key, area, has_magnifier);
+            self.sampled = made.or_else(|| {
+                Some(Sampled {
+                    key,
+                    below: self.shot.clone(),
+                    with_blur: has_magnifier.then(|| self.shot.clone()),
+                    bitmap: None,
+                })
+            });
         }
         self.sampled.as_mut()
     }

@@ -190,6 +190,7 @@ impl Overlay {
             return;
         }
         let p = self.cursor_local();
+        self.cursor = p; // the pointer may have moved without a WM_MOUSEMOVE (a key nudge)
         match self.phase {
             Phase::Selecting => self.on_detect_wheel(delta),
             Phase::Editing => {

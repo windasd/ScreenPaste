@@ -41,6 +41,8 @@ pub(super) struct KeyState {
     pub nudge_repeat: i32,
     /// Whether the IME is on for the overlay (only while typing).
     ime_on: bool,
+    /// The high half of a surrogate pair WM_CHAR delivered (an emoji, CJK Extension B).
+    pending_high: Option<u16>,
 }
 
 impl KeyState {
@@ -52,7 +54,22 @@ impl KeyState {
             repeating: false,
             nudge_repeat: 0,
             ime_on: false,
+            pending_high: None,
         }
+    }
+}
+
+/// One UTF-16 unit of WM_CHAR after `pending` (a high surrogate waiting for its pair): the
+/// unit still waiting, and the character completed, if any. A lone half is dropped.
+fn combine_utf16(pending: Option<u16>, unit: u16) -> (Option<u16>, Option<char>) {
+    match (pending, unit) {
+        (_, 0xD800..=0xDBFF) => (Some(unit), None),
+        (Some(high), 0xDC00..=0xDFFF) => (
+            None,
+            char::decode_utf16([high, unit]).next().and_then(Result::ok),
+        ),
+        (_, 0xDC00..=0xDFFF) => (None, None),
+        (_, u) => (None, char::from_u32(u32::from(u))),
     }
 }
 
@@ -158,6 +175,8 @@ impl Overlay {
             self.editor.commit_nudge(); // a held move key's moves: one undo step
         }
         let tapped = self.keys.taps.key_up(key);
+        // A key's own character comes before its release: past it, a WM_CHAR is not its.
+        self.keys.swallow_char = false;
         // A held key's restyles (1 / 2, Tab) end as one undo step.
         self.editor.history.seal();
         if tapped != ModifierKeys::NONE {
@@ -171,8 +190,17 @@ impl Overlay {
         self.refresh();
     }
 
+    /// WM_CHAR delivers UTF-16 code units: a character outside the BMP comes as two.
+    pub(super) fn on_char_unit(&mut self, unit: u16) {
+        let (pending, c) = combine_utf16(self.keys.pending_high.take(), unit);
+        self.keys.pending_high = pending;
+        if let Some(c) = c {
+            self.on_char(c);
+        }
+    }
+
     /// WM_CHAR: typing in the text box, or a layout-dependent key's character.
-    pub(super) fn on_char(&mut self, c: char) {
+    fn on_char(&mut self, c: char) {
         if std::mem::take(&mut self.keys.swallow_char) || c.is_control() {
             return; // claimed by its key down; Ctrl chords type control characters
         }
@@ -326,5 +354,29 @@ impl Overlay {
             let (at, _) = t.caret();
             crate::win::ime::place_composition(self.hwnd, at.x as i32, at.y as i32);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surrogate_pair_makes_one_character() {
+        // U+1F600 is D83D DE00 in UTF-16.
+        let (pending, c) = combine_utf16(None, 0xD83D);
+        assert_eq!((pending, c), (Some(0xD83D), None));
+        assert_eq!(combine_utf16(pending, 0xDE00), (None, Some('\u{1F600}')));
+    }
+
+    #[test]
+    fn plain_and_lone_units() {
+        assert_eq!(combine_utf16(None, u16::from(b'a')), (None, Some('a')));
+        assert_eq!(combine_utf16(None, 0xDE00), (None, None));
+        // A high half followed by a plain character: the half is dropped.
+        assert_eq!(
+            combine_utf16(Some(0xD83D), u16::from(b'b')),
+            (None, Some('b'))
+        );
     }
 }

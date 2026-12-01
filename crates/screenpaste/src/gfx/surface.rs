@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, ID2D1HwndRenderTarget,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use super::paint::Painter;
@@ -112,6 +113,11 @@ impl Surface {
         if let Err(e) = result {
             if e.code() == D2DERR_RECREATE_TARGET {
                 self.target = None;
+                // Paint again on the new target rather than leave the lost frame up.
+                // SAFETY: invalidating our own window.
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
             }
         }
     }

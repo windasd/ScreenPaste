@@ -45,9 +45,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, HTCLIENT, KillTimer, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow,
     WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
     WM_DPICHANGED, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_TIMER, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use self::editor::Editor;
@@ -242,6 +242,10 @@ pub fn open(mode: CaptureMode, preset: Option<PixelRect>) -> Result<HWND, String
             }
             None => o.update_detect(),
         }
+    }
+    if overlay.borrow().closed {
+        // A snip mode with a preset area output it and left already.
+        return Ok(hwnd);
     }
     // SAFETY: showing and focusing our own window.
     unsafe {
@@ -455,7 +459,7 @@ impl Handler for Overlay {
             WM_LBUTTONUP => self.on_left_up(local()),
             WM_RBUTTONDOWN => self.keys.taps.cancel(),
             WM_RBUTTONUP => self.on_right_up(local()),
-            WM_MBUTTONDOWN => self.on_middle_down(local()),
+            WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => self.on_middle_down(local()),
             WM_MOUSEWHEEL => self.on_wheel((wparam.0 >> 16) as u16 as i16 as i32),
             WM_CAPTURECHANGED => self.on_capture_lost(),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -464,11 +468,7 @@ impl Handler for Overlay {
                 }
             }
             WM_KEYUP | WM_SYSKEYUP => self.on_key_up(wparam.0 as u32),
-            WM_CHAR | WM_SYSCHAR => {
-                if let Some(c) = char::from_u32(wparam.0 as u32) {
-                    self.on_char(c);
-                }
-            }
+            WM_CHAR | WM_SYSCHAR => self.on_char_unit(wparam.0 as u16),
             WM_IME_STARTCOMPOSITION => {
                 self.place_ime_window();
                 return None;
