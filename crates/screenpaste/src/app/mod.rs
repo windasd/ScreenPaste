@@ -95,6 +95,8 @@ pub enum AppCommand {
     ApplySettingsChanged,
     /// Let the global hotkeys go while a hotkey field reads keys, or take them back.
     HoldHotkeys(bool),
+    /// A pin's modal work (its menu, save and print dialogs, messages) or the global Esc.
+    PinTask(crate::pin::PinTask),
 }
 
 thread_local! {
@@ -207,7 +209,10 @@ impl App {
     fn run(&mut self, cmd: AppCommand) {
         match cmd {
             AppCommand::StartCapture { mode, preset } => self.start_capture(mode, preset),
-            AppCommand::CaptureClosed => self.overlay = None,
+            AppCommand::CaptureClosed => {
+                self.overlay = None;
+                crate::pin::set_capture_active(false);
+            }
             AppCommand::Pin { image, at } => crate::pin::open(image, at),
             AppCommand::Balloon { text, icon } => {
                 tray::balloon(self.hwnd, "ScreenPaste", &text, icon)
@@ -248,7 +253,7 @@ impl App {
             }
             AppCommand::SnipMode(mode) => self.start_snip_mode(mode),
             AppCommand::AreaSnipped(area) => self.last_area = Some(area),
-            AppCommand::PasteOrRestore => self.paste_or_restore(),
+            AppCommand::PasteOrRestore => crate::pin::paste_or_restore(),
             AppCommand::TogglePinsVisible => crate::pin::toggle_all_visible(),
             AppCommand::MakePinsClickable => crate::pin::make_all_clickable(),
             AppCommand::ToggleClickThroughAtCursor => {
@@ -271,26 +276,10 @@ impl App {
                 tray::set_tip(self.hwnd, &self.tray_tip());
             }
             AppCommand::HoldHotkeys(hold) => self.hold_hotkeys(hold),
+            AppCommand::PinTask(task) => crate::pin::run_task(task),
             // Ported later: region recording, the custom snip dialog and the settings windows.
             AppCommand::ToggleRecord => crate::recording::toggle(),
             AppCommand::OpenCustomSnip | AppCommand::OpenSettings | AppCommand::OpenAbout => {}
-        }
-    }
-
-    /// Paste the clipboard as a pin at the cursor (an image), or say there is nothing to pin.
-    fn paste_or_restore(&mut self) {
-        match crate::win::clipboard::read(Some(self.hwnd)) {
-            Some(crate::win::clipboard::ClipContent::Image(img)) => {
-                let (x, y) = crate::win::screen::cursor_pos();
-                let at = (x - img.width() as i32 / 2, y - img.height() as i32 / 2);
-                crate::pin::open(Arc::new(img), at);
-            }
-            _ => tray::balloon(
-                self.hwnd,
-                "ScreenPaste",
-                &loc::t("paste.nothing"),
-                BalloonIcon::Info,
-            ),
         }
     }
 
@@ -300,7 +289,10 @@ impl App {
             return;
         }
         match crate::overlay::open(mode, preset) {
-            Ok(hwnd) => self.overlay = Some(hwnd),
+            Ok(hwnd) => {
+                self.overlay = Some(hwnd);
+                crate::pin::set_capture_active(true);
+            }
             Err(e) => tray::balloon(
                 self.hwnd,
                 "ScreenPaste",
@@ -491,6 +483,7 @@ pub fn start() -> windows::core::Result<()> {
         app.clone(),
     )?;
     MAIN.with(|m| m.set(hwnd));
+    crate::pin::delete_stale_clips_in_background();
     {
         let mut a = app.borrow_mut();
         a.hwnd = hwnd;
