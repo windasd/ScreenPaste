@@ -1,6 +1,7 @@
 //! Region recording (C# `App.ToggleRecord` / `StartRecording` / `StopRecording` /
-//! `OnDisplaySettingsChanged`, and `Recording/*` except the editor): pick a region, record
-//! it with ffmpeg while a HUD shows the elapsed time, then encode and save.
+//! `OnDisplaySettingsChanged`, and `Recording/*`): pick a region, record it with ffmpeg
+//! while a HUD shows the elapsed time, then trim, annotate and export it in the
+//! post-recording editor (or, with "skip editor", save it straight away).
 //!
 //! # Threads and how results reach the UI
 //!
@@ -19,6 +20,7 @@
 
 mod audio;
 mod capture;
+mod editor;
 mod export;
 mod ffmpeg;
 mod hud;
@@ -42,6 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use crate::app::{self, AppCommand};
 use crate::win::paths;
 use crate::win::tray::BalloonIcon;
+use editor::{EditorClip, EditorRequest};
 use hud::Hud;
 use recorder::{Recorder, RecorderConfig, StartError};
 
@@ -59,6 +62,11 @@ pub enum RecordingCommand {
     Recorded(Result<Clip, String>),
     /// A worker saved the final file, or failed to.
     Saved(Result<PathBuf, String>),
+    /// The post-recording editor `window` needs a dialog (run here, outside its handler).
+    Editor {
+        window: isize,
+        request: EditorRequest,
+    },
 }
 
 /// A finished recording on disk.
@@ -68,6 +76,9 @@ pub struct Clip {
     format: Option<RecordingFormat>,
     fps: u32,
     ffmpeg: PathBuf,
+    /// The recorded frame's size in px.
+    width: u32,
+    height: u32,
 }
 
 /// Where the flow is.
@@ -91,6 +102,11 @@ static WORKER_EVENTS: Mutex<Vec<RecordingCommand>> = Mutex::new(Vec::new());
 /// safe from any window handler on the UI thread.
 pub fn toggle() {
     app::post(AppCommand::Recording(RecordingCommand::Toggle));
+}
+
+/// Close every post-recording editor, deleting their intermediates (the app is exiting).
+pub fn close_all() {
+    editor::close_all();
 }
 
 /// True while a recording runs (for the tray menu's label).
@@ -211,6 +227,7 @@ pub fn run(cmd: RecordingCommand) {
             app::log_error(&format!("saving the recording failed: {e}"));
             failed("ffmpeg");
         }
+        RecordingCommand::Editor { window, request } => editor::run_request(window, request),
     }
 }
 
@@ -312,11 +329,14 @@ fn stop() {
         balloon(loc::t("rec.encoding"), BalloonIcon::Info);
     }
     spawn_worker("ScreenPaste recording finisher", move || {
+        let region = recorder.region();
         let clip = Clip {
             path: recorder.output().to_path_buf(),
             format: recorder.format(),
             fps: recorder.fps(),
             ffmpeg: recorder.ffmpeg().to_path_buf(),
+            width: region.width.max(0) as u32,
+            height: region.height.max(0) as u32,
         };
         let result = recorder.finish();
         if result.is_err() && clip.format.is_none() {
@@ -345,14 +365,28 @@ fn recorded(result: Result<Clip, String>) {
     hand_off_to_editor(clip);
 }
 
-/// The intermediate clip is ready for the post-recording editor.
-///
-/// TODO(recording-editor): open the editor here (C# `RecordingEditorWindow`: trim,
-/// annotate, blur, then export with `export::run`, reporting `rec.saved` itself). Until it
-/// is ported, do what the "skip editor" setting would have produced: the whole clip in the
-/// chosen format in the save folder. The intermediate is deleted once that file is written;
-/// when it cannot be, the intermediate is kept (it is the only copy) and its path logged.
+/// The intermediate clip is ready: open the post-recording editor on it (C#
+/// `RecordingEditorWindow`), which exports and reports `rec.saved` itself and deletes the
+/// intermediate when it closes.
 fn hand_off_to_editor(clip: Clip) {
+    let opened = editor::open(EditorClip {
+        path: clip.path.clone(),
+        ffmpeg: clip.ffmpeg.clone(),
+        fps: clip.fps,
+        width: clip.width,
+        height: clip.height,
+    });
+    if let Err(e) = opened {
+        app::log_error(&format!("the recording editor failed to open: {e}"));
+        export_whole(clip);
+    }
+}
+
+/// Without the editor, do what the "skip editor" setting would have produced: the whole
+/// clip in the chosen format in the save folder. The intermediate is deleted once that file
+/// is written; when it cannot be, the intermediate is kept (it is the only copy) and its
+/// path logged.
+fn export_whole(clip: Clip) {
     let s = app::settings();
     let format = RecordingFormat::parse(&s.record_format);
     let output = save_path(&s.save_directory, format);
@@ -378,7 +412,8 @@ fn hand_off_to_editor(clip: Clip) {
             overlay_png: None,
             blur_regions: &[],
         };
-        let result = match export::run(&clip.ffmpeg, &request, |_| {}) {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let result = match export::run(&clip.ffmpeg, &request, &never, |_| {}) {
             Ok(()) => {
                 let _ = std::fs::remove_file(&clip.path);
                 Ok(output)

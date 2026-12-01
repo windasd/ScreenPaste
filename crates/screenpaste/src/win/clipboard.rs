@@ -153,6 +153,17 @@ pub fn set_image(owner: Option<HWND>, image: &BgraImage) -> bool {
     dib_ok || png_ok
 }
 
+/// Put files on the clipboard as a file drop (Explorer pastes them, upload boxes take
+/// them). False when the clipboard is busy.
+pub fn set_files(owner: Option<HWND>, paths: &[&Path]) -> bool {
+    let bytes = hdrop_bytes(paths);
+    let Some(open) = Open::new(owner) else {
+        return false;
+    };
+    empty(&open);
+    hand_over(&open, u32::from(CF_HDROP.0), &bytes)
+}
+
 /// Put text on the clipboard.
 pub fn set_text(owner: Option<HWND>, text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -182,17 +193,6 @@ fn hdrop_bytes(paths: &[&Path]) -> Vec<u8> {
     }
     out.extend_from_slice(&[0, 0]);
     out
-}
-
-/// Put files on the clipboard as a file drop (Explorer pastes them, upload boxes take
-/// them). False when the clipboard is busy.
-pub fn set_files(owner: Option<HWND>, paths: &[&Path]) -> bool {
-    let bytes = hdrop_bytes(paths);
-    let Some(open) = Open::new(owner) else {
-        return false;
-    };
-    empty(&open);
-    hand_over(&open, u32::from(CF_HDROP.0), &bytes)
 }
 
 /// The clipboard's change counter.

@@ -242,6 +242,8 @@ impl App {
                 win::shell_open(&dir);
             }
             AppCommand::Exit => {
+                // Open recording editors delete their intermediate clips as they close.
+                crate::recording::close_all();
                 if let Some(o) = self.overlay.take() {
                     // SAFETY: destroying our own overlay window.
                     unsafe {
