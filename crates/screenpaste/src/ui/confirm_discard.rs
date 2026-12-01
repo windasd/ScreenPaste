@@ -23,7 +23,6 @@ use crate::win::window::{ClassSpec, Handler};
 
 /// The wording; `None` keeps the capture's (C# defaults).
 #[derive(Debug, Clone, Default)]
-#[allow(dead_code)] // Built by the capture overlay, which is not wired to it yet.
 pub struct Request {
     pub title: Option<String>,
     pub message: Option<String>,
@@ -42,7 +41,6 @@ const CLASS: ClassSpec = ClassSpec::new("ScreenPaste.ConfirmDiscard");
 /// Ask before throwing work away, unless the user opted out (`confirm_discard_edits` off:
 /// the answer is "discard" at once). A dialog already open is brought to the front and
 /// this ask is answered "keep".
-#[allow(dead_code)] // Called by the capture overlay, which is not wired to it yet.
 pub fn ask(request: Request, on_answer: OnAnswer) {
     if !app::settings().confirm_discard_edits {
         super::defer(move || on_answer(true));

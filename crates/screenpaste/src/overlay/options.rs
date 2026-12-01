@@ -520,19 +520,24 @@ impl Overlay {
     /// annotation's), keeping the current opacity, and a reusable swatch, remembered across
     /// captures.
     fn open_color_picker(&mut self) {
-        let owner = self.hwnd;
-        let initial = self.editor.current_color();
-        let custom = self.custom_colors.clone();
-        run_later(move || {
-            let Some(rgb) = win_dialogs::choose_color(owner, initial, &custom) else {
-                return;
-            };
-            with_overlay(|o| {
-                let opacity = o.editor.current_opacity();
-                o.editor.apply_picked_color(rgb, opacity);
-                o.add_custom_color(rgb);
-            });
-        });
+        let request = crate::ui::color_picker::Request {
+            rgb: self.editor.current_color().with_alpha(255),
+            opacity: self.editor.current_opacity(),
+            anchor: None,
+            owner: Some(self.hwnd),
+            // The overlay keeps its own swatches and saves them when the capture ends.
+            remember: false,
+        };
+        crate::ui::color_picker::open(
+            request,
+            Box::new(|picked| {
+                let Some(picked) = picked else { return };
+                with_overlay(|o| {
+                    o.editor.apply_picked_color(picked.rgb, picked.opacity);
+                    o.add_custom_color(picked.rgb);
+                });
+            }),
+        );
     }
 
     /// Remember a picked colour as a swatch (the oldest goes past the limit).

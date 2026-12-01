@@ -1,14 +1,13 @@
-//! The overlay's modal UI: confirming a discard, the save-as and open-image dialogs, the
-//! colour picker, the print dialog. A window handler must never open a modal loop (it would
-//! run nested messages against a borrowed handler), so the overlay posts the dialog to the
-//! app's command handling ([`run_later`]), which shows it with no borrow held and hands the
-//! answer back to the overlay ([`with_overlay`]) if it is still open.
+//! The overlay's dialogs. Confirming a discard and picking a colour use the themed,
+//! non-modal windows of `ui` (they answer outside every window handler); the save-as,
+//! open-image and print dialogs are modal, so the overlay posts them to the app's command
+//! handling ([`run_later`]), which shows them with no borrow held. Either way the answer
+//! comes back to the overlay through [`with_overlay`] if it is still open.
 
 use screenpaste_core::settings::loc;
 
 use super::{CURRENT, Overlay};
 use crate::app::{self, AppCommand};
-use crate::win::dialogs as win_dialogs;
 
 /// What a confirmation asks before throwing work away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,24 +70,22 @@ pub(super) fn confirm(
         yes(o);
         return;
     }
-    let owner = o.hwnd;
-    run_later(move || {
-        let (title, message, confirm_label) = question.texts();
-        let answer = win_dialogs::confirm(
-            owner,
-            &title,
-            &message,
-            &confirm_label,
-            &loc::t("dlg.discardNo"),
-            &loc::t("dlg.dontAsk"),
-        );
-        if answer.dont_ask_again {
-            app::update_settings(|s| s.confirm_discard_edits = false);
-        }
-        if answer.confirmed {
-            with_overlay(yes);
-        } else {
-            with_overlay(no);
-        }
-    });
+    let (title, message, confirm_label) = question.texts();
+    // The themed, non-modal confirmation; it saves "don't ask again" itself and answers
+    // outside every window handler.
+    crate::ui::confirm_discard::ask(
+        crate::ui::confirm_discard::Request {
+            title: Some(title),
+            message: Some(message),
+            confirm: Some(confirm_label),
+            owner: Some(o.hwnd),
+        },
+        Box::new(move |discard| {
+            if discard {
+                with_overlay(yes);
+            } else {
+                with_overlay(no);
+            }
+        }),
+    );
 }
