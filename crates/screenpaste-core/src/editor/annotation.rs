@@ -103,12 +103,10 @@ pub struct MagnifySpec {
 }
 
 impl MagnifySpec {
-    /// The enlarged view's size: the source at the zoom.
+    /// The enlarged view's size: the source at the zoom, rounded, never under the minimum
+    /// side (`magnify_geometry::view_size`, the C# rule).
     pub fn view_size(&self) -> Size {
-        Size::new(
-            self.source.width * self.zoom,
-            self.source.height * self.zoom,
-        )
+        crate::rendering::magnify_geometry::view_size(self)
     }
 }
 

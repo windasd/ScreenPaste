@@ -218,7 +218,23 @@ pub fn enumerate_windows(exclude: Option<HWND>) -> Vec<DetectedWindow> {
     ctx.out
 }
 
-/// DWM's extended frame bounds (no shadow), else the window rect.
+/// Every top-level window, topmost first (the z-order).
+pub fn enumerate_top_level() -> Vec<HWND> {
+    unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: data is the &mut Vec below, alive for the enumeration.
+        let list = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
+        list.push(hwnd);
+        BOOL(1)
+    }
+    let mut list: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only touches list while EnumWindows runs.
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut list as *mut _ as isize));
+    }
+    list
+}
+
+/// DWM' + chr(39) + 's extended frame bounds (no shadow), else the window rect.
 pub fn visible_bounds(hwnd: HWND) -> PixelRect {
     let mut r = RECT::default();
     // SAFETY: r is a valid out buffer of the size passed.

@@ -2,6 +2,7 @@
 //! the wheel, copied or saved from the keyboard, closed with Esc or a double-click.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,14 +11,16 @@ use screenpaste_core::geom::{PixelRect, Rect};
 use screenpaste_core::image::BgraImage;
 use screenpaste_core::input::key::{Key, ModifierKeys};
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetWindowRect, HTCAPTION, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_SIZE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, HTCAPTION, IsWindowVisible,
+    LWA_ALPHA, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_PAINT, WM_SIZE, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::app;
@@ -32,9 +35,108 @@ const IDLE_BORDER: Color = Color::from_argb(0x80, 0x80, 0x80, 0x80);
 const WHEEL_DELTA: f64 = 120.0;
 /// One wheel notch zooms by this factor.
 const ZOOM_STEP: f64 = 1.1;
+/// A click-through pin is shown slightly faded, so it reads as out of the way.
+const CLICK_THROUGH_ALPHA: u8 = 200;
 /// C# PinTransformState.MinZoom / MaxZoom.
 const MIN_ZOOM: f64 = 0.1;
 const MAX_ZOOM: f64 = 8.0;
+
+thread_local! {
+    /// Every open pin, oldest first.
+    static PINS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    /// Pins put away by [`toggle_all_visible`] (hidden, not closed).
+    static HIDDEN: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+}
+
+fn hwnd_of(raw: isize) -> HWND {
+    HWND(raw as *mut _)
+}
+
+fn open_pins() -> Vec<HWND> {
+    PINS.with(|p| p.borrow().iter().map(|&h| hwnd_of(h)).collect())
+}
+
+fn is_visible(hwnd: HWND) -> bool {
+    // SAFETY: querying a window of ours.
+    unsafe { IsWindowVisible(hwnd).as_bool() }
+}
+
+/// The hide-pins hotkey: hide every shown pin, or show again the ones it hid.
+pub fn toggle_all_visible() {
+    let shown: Vec<HWND> = open_pins().into_iter().filter(|&h| is_visible(h)).collect();
+    if !shown.is_empty() {
+        for h in shown {
+            HIDDEN.with(|hidden| hidden.borrow_mut().insert(h.0 as isize));
+            // SAFETY: hiding our own window.
+            unsafe {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
+        }
+        return;
+    }
+    let hidden: Vec<isize> = HIDDEN.with(|h| h.borrow_mut().drain().collect());
+    for raw in hidden {
+        // SAFETY: showing our own window again, without stealing the focus.
+        unsafe {
+            let _ = ShowWindow(hwnd_of(raw), SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+fn is_click_through(hwnd: HWND) -> bool {
+    // SAFETY: reading our own window style.
+    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    ex & WS_EX_TRANSPARENT.0 != 0
+}
+
+/// Let clicks through a pin (a layered, transparent window is skipped by hit testing),
+/// or take them again.
+fn set_click_through(hwnd: HWND, through: bool) {
+    // SAFETY: changing our own window style; a layered window needs its alpha set to show.
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let ex = if through {
+            ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0
+        } else {
+            ex & !(WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0)
+        };
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
+        if through {
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), CLICK_THROUGH_ALPHA, LWA_ALPHA);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+/// The click-through hotkey: toggle the topmost shown pin under (`x`, `y`); with none
+/// there, make every pin clickable again.
+pub fn toggle_click_through_at(x: i32, y: i32) {
+    let pins: HashSet<isize> = PINS.with(|p| p.borrow().iter().copied().collect());
+    let hit = crate::win::screen::enumerate_top_level()
+        .into_iter()
+        .filter(|h| pins.contains(&(h.0 as isize)) && is_visible(*h))
+        .find(|&h| {
+            let mut r = RECT::default();
+            // SAFETY: r is a valid out pointer.
+            unsafe {
+                let _ = GetWindowRect(h, &mut r);
+            }
+            x >= r.left && x < r.right && y >= r.top && y < r.bottom
+        });
+    match hit {
+        Some(h) => set_click_through(h, !is_click_through(h)),
+        None => make_all_clickable(),
+    }
+}
+
+/// The tray escape hatch: every pin takes clicks again.
+pub fn make_all_clickable() {
+    for h in open_pins() {
+        if is_click_through(h) {
+            set_click_through(h, false);
+        }
+    }
+}
 
 struct Pin {
     hwnd: HWND,
@@ -76,6 +178,7 @@ pub fn open(image: Arc<BgraImage>, at: (i32, i32)) {
         p.hwnd = hwnd;
         p.surface = Some(Surface::new(hwnd));
     }
+    PINS.with(|p| p.borrow_mut().push(hwnd.0 as isize));
     // SAFETY: showing and activating our own window.
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -212,6 +315,11 @@ impl Handler for Pin {
                 self.zoom_by(ZOOM_STEP.powf(delta), x, y);
             }
             WM_KEYDOWN => self.on_key(Key::from_vk(wparam.0 as u32), platform::modifiers()),
+            WM_DESTROY => {
+                let raw = self.hwnd.0 as isize;
+                PINS.with(|p| p.borrow_mut().retain(|&h| h != raw));
+                HIDDEN.with(|h| h.borrow_mut().remove(&raw));
+            }
             _ => return None,
         }
         Some(LRESULT(0))

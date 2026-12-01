@@ -6,6 +6,8 @@
 //! window handler is borrowed. That keeps Win32's re-entrant messaging away from the
 //! `RefCell`s, and lets commands open modal UI (menus, message boxes) safely.
 
+mod hotkeys;
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::Write as _;
@@ -19,7 +21,8 @@ use screenpaste_core::settings::loc;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, PostMessageW, PostQuitMessage, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_APP,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WS_OVERLAPPED,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER,
+    WS_OVERLAPPED,
 };
 use windows::core::w;
 
@@ -69,6 +72,24 @@ pub enum AppCommand {
     Exit,
     /// A window handler panicked: close the capture and say so.
     HandlerPanicked(String),
+    /// A capture in a snip mode that picks its area up front (hotkeys).
+    SnipMode(CaptureMode),
+    /// An area was snipped (screen px): the last area for R / Shift+R and LastAreaCopy.
+    AreaSnipped(PixelRect),
+    ToggleRecord,
+    OpenCustomSnip,
+    PasteOrRestore,
+    TogglePinsVisible,
+    MakePinsClickable,
+    ToggleClickThroughAtCursor,
+    ClearSnipHistory,
+    ToggleCaptureHotkey,
+    OpenSettings,
+    OpenAbout,
+    /// The settings changed (settings window): language, startup, hotkeys, tray.
+    ApplySettingsChanged,
+    /// Let the global hotkeys go while a hotkey field reads keys, or take them back.
+    HoldHotkeys(bool),
 }
 
 thread_local! {
@@ -151,6 +172,9 @@ struct App {
     hwnd: HWND,
     taskbar_created: u32,
     overlay: Option<HWND>,
+    hotkeys: hotkeys::HotkeyState,
+    /// The last snipped area (screen px), for LastAreaCopy.
+    last_area: Option<PixelRect>,
 }
 
 impl App {
@@ -172,6 +196,7 @@ impl App {
             loc::t("tray.startedNoHotkey")
         };
         tray::balloon(self.hwnd, "ScreenPaste", &text, BalloonIcon::Info);
+        self.register_hotkeys(true);
     }
 
     fn run(&mut self, cmd: AppCommand) {
@@ -215,6 +240,53 @@ impl App {
                     BalloonIcon::Error,
                 );
             }
+            AppCommand::SnipMode(mode) => self.start_snip_mode(mode),
+            AppCommand::AreaSnipped(area) => self.last_area = Some(area),
+            AppCommand::PasteOrRestore => self.paste_or_restore(),
+            AppCommand::TogglePinsVisible => crate::pin::toggle_all_visible(),
+            AppCommand::MakePinsClickable => crate::pin::make_all_clickable(),
+            AppCommand::ToggleClickThroughAtCursor => {
+                let (x, y) = crate::win::screen::cursor_pos();
+                crate::pin::toggle_click_through_at(x, y);
+            }
+            AppCommand::ClearSnipHistory => {
+                self.last_area = None;
+                tray::balloon(
+                    self.hwnd,
+                    "ScreenPaste",
+                    &loc::t("msg.historyCleared"),
+                    BalloonIcon::Info,
+                );
+            }
+            AppCommand::ToggleCaptureHotkey => self.toggle_capture_hotkey(),
+            AppCommand::ApplySettingsChanged => {
+                loc::init(Some(&settings().language), &win::ui_culture());
+                self.register_hotkeys(false);
+                tray::set_tip(self.hwnd, &self.tray_tip());
+            }
+            AppCommand::HoldHotkeys(hold) => self.hold_hotkeys(hold),
+            // Ported later: region recording, the custom snip dialog and the settings windows.
+            AppCommand::ToggleRecord
+            | AppCommand::OpenCustomSnip
+            | AppCommand::OpenSettings
+            | AppCommand::OpenAbout => {}
+        }
+    }
+
+    /// Paste the clipboard as a pin at the cursor (an image), or say there is nothing to pin.
+    fn paste_or_restore(&mut self) {
+        match crate::win::clipboard::read(Some(self.hwnd)) {
+            Some(crate::win::clipboard::ClipContent::Image(img)) => {
+                let (x, y) = crate::win::screen::cursor_pos();
+                let at = (x - img.width() as i32 / 2, y - img.height() as i32 / 2);
+                crate::pin::open(Arc::new(img), at);
+            }
+            _ => tray::balloon(
+                self.hwnd,
+                "ScreenPaste",
+                &loc::t("paste.nothing"),
+                BalloonIcon::Info,
+            ),
         }
     }
 
@@ -234,10 +306,19 @@ impl App {
         }
     }
 
+    /// The tray menu, rebuilt each time so it shows the current hotkeys and states.
     fn tray_menu(&mut self) {
         const CAPTURE: u32 = 1;
-        const OPEN_FOLDER: u32 = 2;
-        const EXIT: u32 = 3;
+        const CAPTURE_HOTKEY: u32 = 2;
+        const CUSTOM_SNIP: u32 = 3;
+        const RECORD: u32 = 4;
+        const PASTE: u32 = 5;
+        const HIDE_PINS: u32 = 6;
+        const PINS_CLICKABLE: u32 = 7;
+        const SETTINGS: u32 = 8;
+        const OPEN_FOLDER: u32 = 9;
+        const ABOUT: u32 = 10;
+        const EXIT: u32 = 11;
         let s = settings();
         let with_hotkey = |label: String, hotkey: &str| {
             if hotkey.trim().is_empty() {
@@ -246,25 +327,62 @@ impl App {
                 format!("{label} ({})", hotkey.trim())
             }
         };
+        let assigned = !s.capture_hotkey.trim().is_empty();
+        let capture_hotkey = if assigned {
+            s.capture_hotkey.trim().to_owned()
+        } else {
+            "\u{2014}".to_owned()
+        };
+        let capture_label = if s.capture_hotkey_enabled {
+            s.capture_hotkey.as_str()
+        } else {
+            ""
+        };
         let items = [
+            MenuItem::command(CAPTURE, with_hotkey(loc::t("tray.capture"), capture_label)),
+            MenuItem::Command {
+                id: CAPTURE_HOTKEY,
+                label: loc::tf("tray.captureHotkey", &[&capture_hotkey]),
+                checked: assigned && s.capture_hotkey_enabled,
+                enabled: assigned,
+            },
             MenuItem::command(
-                CAPTURE,
-                with_hotkey(loc::t("tray.capture"), &s.capture_hotkey),
+                CUSTOM_SNIP,
+                with_hotkey(loc::t("tray.customSnip"), &s.custom_snip_hotkey),
             ),
+            MenuItem::command(RECORD, with_hotkey(loc::t("tray.record"), &s.record_hotkey)),
             MenuItem::Separator,
+            MenuItem::command(PASTE, with_hotkey(loc::t("tray.paste"), &s.paste_hotkey)),
+            MenuItem::command(
+                HIDE_PINS,
+                with_hotkey(loc::t("tray.hidePins"), &s.hide_pins_hotkey),
+            ),
+            MenuItem::command(PINS_CLICKABLE, loc::t("tray.pinsClickable")),
+            MenuItem::Separator,
+            MenuItem::command(SETTINGS, loc::t("tray.settings")),
             MenuItem::command(OPEN_FOLDER, loc::t("tray.openFolder")),
+            MenuItem::command(ABOUT, loc::t("tray.about")),
             MenuItem::Separator,
             MenuItem::command(EXIT, loc::t("tray.exit")),
         ];
-        match tray::show_menu(self.hwnd, &items) {
-            CAPTURE => post(AppCommand::StartCapture {
+        let cmd = match tray::show_menu(self.hwnd, &items) {
+            CAPTURE => AppCommand::StartCapture {
                 mode: CaptureMode::Normal,
                 preset: None,
-            }),
-            OPEN_FOLDER => post(AppCommand::OpenSaveFolder),
-            EXIT => post(AppCommand::Exit),
-            _ => {}
-        }
+            },
+            CAPTURE_HOTKEY => AppCommand::ToggleCaptureHotkey,
+            CUSTOM_SNIP => AppCommand::OpenCustomSnip,
+            RECORD => AppCommand::ToggleRecord,
+            PASTE => AppCommand::PasteOrRestore,
+            HIDE_PINS => AppCommand::TogglePinsVisible,
+            PINS_CLICKABLE => AppCommand::MakePinsClickable,
+            SETTINGS => AppCommand::OpenSettings,
+            OPEN_FOLDER => AppCommand::OpenSaveFolder,
+            ABOUT => AppCommand::OpenAbout,
+            EXIT => AppCommand::Exit,
+            _ => return,
+        };
+        post(cmd);
     }
 
     fn drain(&mut self) {
@@ -290,9 +408,15 @@ impl Handler for App {
                 Some(LRESULT(0))
             }
             WM_HOTKEY => {
-                let _ = wparam;
+                self.on_hotkey(wparam.0 as i32);
                 Some(LRESULT(0))
             }
+            WM_TIMER => {
+                self.on_timer(wparam.0);
+                Some(LRESULT(0))
+            }
+            // Resolution or monitor changes: windows that cache screen geometry hear it here.
+            WM_DISPLAYCHANGE => None,
             WM_DESTROY => {
                 tray::remove(hwnd);
                 // SAFETY: ends this thread's message loop.
@@ -328,6 +452,8 @@ pub fn start() -> windows::core::Result<()> {
         hwnd: HWND::default(),
         taskbar_created,
         overlay: None,
+        hotkeys: hotkeys::HotkeyState::default(),
+        last_area: None,
     }));
     let hwnd = window::create(
         &CreateSpec {
