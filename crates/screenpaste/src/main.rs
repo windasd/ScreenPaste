@@ -16,6 +16,7 @@ mod overlay;
 mod pin;
 #[cfg(windows)]
 mod recording;
+mod ui;
 #[cfg(windows)]
 mod win;
 
@@ -56,8 +57,11 @@ fn main() {
     // SAFETY: the standard message loop on the thread that owns every window.
     unsafe {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            // Tab, Enter and Esc in the settings windows and dialogs are theirs.
+            if !ui::translate_dialog_message(&msg) {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
             // Commands posted by the windows run here, outside every window handler.
             app::drain();
         }

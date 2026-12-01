@@ -10,6 +10,7 @@ pub mod paths;
 pub mod print;
 pub mod save_dialog;
 pub mod screen;
+pub mod startup;
 pub mod tray;
 pub mod window;
 

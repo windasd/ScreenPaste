@@ -108,6 +108,11 @@ pub enum AppCommand {
     /// Run a task from the command handling, where modal UI is safe (a window's dialogs:
     /// the capture overlay's save, print, colour and confirmation dialogs).
     Run(Box<dyn FnOnce()>),
+    /// Start a capture with `preset` chosen after `seconds` (the custom snip dialog).
+    DelayedCapture {
+        seconds: f64,
+        preset: Option<PixelRect>,
+    },
 }
 
 thread_local! {
@@ -285,6 +290,8 @@ impl App {
             AppCommand::ToggleCaptureHotkey => self.toggle_capture_hotkey(),
             AppCommand::ApplySettingsChanged => {
                 loc::init(Some(&settings().language), &win::ui_culture());
+                win::startup::sync(settings().run_at_startup);
+                crate::ui::refresh_theme();
                 self.register_hotkeys(false);
                 tray::set_tip(self.hwnd, &self.tray_tip());
             }
@@ -296,9 +303,20 @@ impl App {
             }
             AppCommand::Run(task) => task(),
             AppCommand::PinTask(task) => crate::pin::run_task(task),
-            // Ported later: region recording, the custom snip dialog and the settings windows.
             AppCommand::ToggleRecord => crate::recording::toggle(),
-            AppCommand::OpenCustomSnip | AppCommand::OpenSettings | AppCommand::OpenAbout => {}
+            AppCommand::OpenSettings => crate::ui::settings_window::open(),
+            AppCommand::OpenAbout => crate::ui::about::open(),
+            AppCommand::OpenCustomSnip => match self.overlay {
+                Some(o) => crate::overlay::activate(o),
+                None => crate::ui::custom_snip::open(self.last_area),
+            },
+            AppCommand::DelayedCapture { seconds, preset } => self.start_after_delay(
+                seconds,
+                hotkeys::PendingSnip {
+                    mode: CaptureMode::Normal,
+                    preset,
+                },
+            ),
         }
     }
 
@@ -508,6 +526,10 @@ pub fn start() -> windows::core::Result<()> {
     app.hwnd = hwnd;
     app.start();
     APP.with(|cell| *cell.borrow_mut() = Some(app));
+    win::startup::sync(settings().run_at_startup);
+    if settings().check_update_on_startup {
+        crate::ui::update::check(true);
+    }
     // `--capture` starts a capture right away (handy for testing and for shortcuts).
     if std::env::args().any(|a| a == "--capture") {
         post(AppCommand::StartCapture {

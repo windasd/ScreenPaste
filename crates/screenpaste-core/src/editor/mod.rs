@@ -9,6 +9,7 @@ pub mod arrow_geometry;
 pub mod axis_lock;
 pub mod color_format;
 pub mod color_text;
+pub mod custom_colors;
 pub mod edit_history;
 pub mod handle_geometry;
 pub mod number_marker;
