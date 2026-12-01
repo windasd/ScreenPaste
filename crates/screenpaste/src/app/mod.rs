@@ -34,6 +34,9 @@ use crate::win::{self, paths};
 const WM_APP_COMMAND: u32 = WM_APP + 1;
 /// The tray icon's callback message.
 const WM_APP_TRAY: u32 = WM_APP + 2;
+/// Posted by recording worker threads to wake the app: their results wait in the recording
+/// module until `drain` calls `recording::deliver_worker_events`.
+pub const WM_APP_RECORDING: u32 = WM_APP + 3;
 /// NOTIFYICON_VERSION_4 puts the event in LOWORD(lParam); NIN_SELECT is a left click.
 const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
@@ -68,6 +71,8 @@ pub enum AppCommand {
         icon: BalloonIcon,
     },
     TrayMenu,
+    /// Region recording: the toggle, its windows' events and its workers' results.
+    Recording(crate::recording::RecordingCommand),
     OpenSaveFolder,
     Exit,
     /// A window handler panicked: close the capture and say so.
@@ -208,6 +213,7 @@ impl App {
                 tray::balloon(self.hwnd, "ScreenPaste", &text, icon)
             }
             AppCommand::TrayMenu => self.tray_menu(),
+            AppCommand::Recording(cmd) => crate::recording::run(cmd),
             AppCommand::OpenSaveFolder => {
                 let dir = settings().save_directory;
                 let _ = std::fs::create_dir_all(&dir);
@@ -266,10 +272,8 @@ impl App {
             }
             AppCommand::HoldHotkeys(hold) => self.hold_hotkeys(hold),
             // Ported later: region recording, the custom snip dialog and the settings windows.
-            AppCommand::ToggleRecord
-            | AppCommand::OpenCustomSnip
-            | AppCommand::OpenSettings
-            | AppCommand::OpenAbout => {}
+            AppCommand::ToggleRecord => crate::recording::toggle(),
+            AppCommand::OpenCustomSnip | AppCommand::OpenSettings | AppCommand::OpenAbout => {}
         }
     }
 
@@ -350,7 +354,14 @@ impl App {
                 CUSTOM_SNIP,
                 with_hotkey(loc::t("tray.customSnip"), &s.custom_snip_hotkey),
             ),
-            MenuItem::command(RECORD, with_hotkey(loc::t("tray.record"), &s.record_hotkey)),
+            MenuItem::command(
+                RECORD,
+                if crate::recording::is_recording() {
+                    loc::t("tray.recordStop")
+                } else {
+                    with_hotkey(loc::t("tray.record"), &s.record_hotkey)
+                },
+            ),
             MenuItem::Separator,
             MenuItem::command(PASTE, with_hotkey(loc::t("tray.paste"), &s.paste_hotkey)),
             MenuItem::command(
@@ -386,7 +397,14 @@ impl App {
     }
 
     fn drain(&mut self) {
-        while let Some(cmd) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
+        loop {
+            // Recording workers' results: checked on every round, because their wake-up
+            // (WM_APP_RECORDING) is lost when a modal loop (the tray menu) dispatches it
+            // while this handler is busy.
+            crate::recording::deliver_worker_events();
+            let Some(cmd) = QUEUE.with(|q| q.borrow_mut().pop_front()) else {
+                break;
+            };
             self.run(cmd);
         }
     }
@@ -415,8 +433,14 @@ impl Handler for App {
                 self.on_timer(wparam.0);
                 Some(LRESULT(0))
             }
-            // Resolution or monitor changes: windows that cache screen geometry hear it here.
-            WM_DISPLAYCHANGE => None,
+            // The workers' results are picked up by `drain` below.
+            WM_APP_RECORDING => Some(LRESULT(0)),
+            WM_DISPLAYCHANGE => {
+                post(AppCommand::Recording(
+                    crate::recording::RecordingCommand::DisplayChanged,
+                ));
+                None
+            }
             WM_DESTROY => {
                 tray::remove(hwnd);
                 // SAFETY: ends this thread's message loop.

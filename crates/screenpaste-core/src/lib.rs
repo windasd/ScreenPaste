@@ -13,5 +13,6 @@ pub mod capture;
 pub mod editor;
 pub mod input;
 pub mod output;
+pub mod recording;
 pub mod rendering;
 pub mod settings;

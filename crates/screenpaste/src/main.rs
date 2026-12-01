@@ -15,6 +15,8 @@ mod overlay;
 #[cfg(windows)]
 mod pin;
 #[cfg(windows)]
+mod recording;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]
