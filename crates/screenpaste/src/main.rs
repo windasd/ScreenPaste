@@ -58,6 +58,8 @@ fn main() {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+            // Commands posted by the windows run here, outside every window handler.
+            app::drain();
         }
     }
 }

@@ -1,10 +1,12 @@
 //! The app: the hidden main window, the tray icon, the global hotkeys, and the commands
 //! the other windows post to it.
 //!
-//! Every window posts work here with [`post`] instead of calling into the app directly:
-//! the command waits in a queue and runs on the main window's next message, when no other
-//! window handler is borrowed. That keeps Win32's re-entrant messaging away from the
-//! `RefCell`s, and lets commands open modal UI (menus, message boxes) safely.
+//! Every window posts work here with [`post`] instead of calling into the app directly,
+//! and so does the main window itself (hotkeys, timers, tray clicks): the command waits in
+//! a queue and [`drain`] runs it from the message loop, outside every window handler. That
+//! keeps Win32's re-entrant messaging away from the `RefCell`s and lets commands open modal
+//! UI (menus, dialogs, message boxes). Messages that arrive while a command's modal loop
+//! runs are queued, not lost: they run once it returns.
 
 mod hotkeys;
 
@@ -95,6 +97,12 @@ pub enum AppCommand {
     ApplySettingsChanged,
     /// Let the global hotkeys go while a hotkey field reads keys, or take them back.
     HoldHotkeys(bool),
+    /// A global hotkey was pressed (its id).
+    Hotkey(i32),
+    /// One of the main window's timers fired (its id).
+    Timer(usize),
+    /// Explorer restarted: add the tray icon again.
+    TrayReAdd,
     /// A pin's modal work (its menu, save and print dialogs, messages) or the global Esc.
     PinTask(crate::pin::PinTask),
 }
@@ -103,6 +111,8 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<AppCommand>> = const { RefCell::new(VecDeque::new()) };
     static MAIN: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static SETTINGS: RefCell<AppSettings> = RefCell::new(AppSettings::default());
+    /// The app's state; borrowed only while [`drain`] runs commands.
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
 /// Queue `cmd` for the app.
@@ -177,7 +187,6 @@ fn local_time() -> windows::Win32::Foundation::SYSTEMTIME {
 /// The app's state, owned by the main window's handler.
 struct App {
     hwnd: HWND,
-    taskbar_created: u32,
     overlay: Option<HWND>,
     hotkeys: hotkeys::HotkeyState,
     /// The last snipped area (screen px), for LastAreaCopy.
@@ -276,6 +285,11 @@ impl App {
                 tray::set_tip(self.hwnd, &self.tray_tip());
             }
             AppCommand::HoldHotkeys(hold) => self.hold_hotkeys(hold),
+            AppCommand::Hotkey(id) => self.on_hotkey(id),
+            AppCommand::Timer(id) => self.on_timer(id),
+            AppCommand::TrayReAdd => {
+                tray::add(self.hwnd, WM_APP_TRAY, &self.tray_tip());
+            }
             AppCommand::PinTask(task) => crate::pin::run_task(task),
             // Ported later: region recording, the custom snip dialog and the settings windows.
             AppCommand::ToggleRecord => crate::recording::toggle(),
@@ -402,52 +416,54 @@ impl App {
     }
 }
 
-impl Handler for App {
+/// Run every queued command. Called by the message loop after each message, never from a
+/// window handler; a nested call (a command's modal loop dispatching messages) returns at
+/// once and leaves the queue to the outer one.
+pub fn drain() {
+    APP.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return;
+        };
+        if let Some(app) = guard.as_mut() {
+            app.drain();
+        }
+    });
+}
+
+/// The hidden main window: it only turns its messages into commands, so it never needs the
+/// app's state and none of its messages is dropped while a command runs.
+struct MainWindow {
+    taskbar_created: u32,
+}
+
+impl Handler for MainWindow {
     fn handle(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
-        let result = match msg {
-            WM_APP_COMMAND => Some(LRESULT(0)),
-            WM_APP_TRAY => {
-                match (lparam.0 as u32) & 0xFFFF {
-                    WM_LBUTTONDBLCLK => {
-                        post(AppCommand::StartCapture { mode: CaptureMode::Normal, preset: None })
-                    }
-                    WM_RBUTTONUP | 0x007B /* WM_CONTEXTMENU */ => post(AppCommand::TrayMenu),
-                    NIN_SELECT | NIN_KEYSELECT => {}
-                    _ => {}
-                }
-                Some(LRESULT(0))
-            }
-            WM_HOTKEY => {
-                self.on_hotkey(wparam.0 as i32);
-                Some(LRESULT(0))
-            }
-            WM_TIMER => {
-                self.on_timer(wparam.0);
-                Some(LRESULT(0))
-            }
-            // The workers' results are picked up by `drain` below.
-            WM_APP_RECORDING => Some(LRESULT(0)),
+        match msg {
+            // The queue is drained by the message loop right after this message.
+            WM_APP_COMMAND | WM_APP_RECORDING => {}
+            WM_APP_TRAY => match (lparam.0 as u32) & 0xFFFF {
+                WM_LBUTTONDBLCLK => post(AppCommand::StartCapture { mode: CaptureMode::Normal, preset: None }),
+                WM_RBUTTONUP | 0x007B /* WM_CONTEXTMENU */ => post(AppCommand::TrayMenu),
+                NIN_SELECT | NIN_KEYSELECT => {}
+                _ => {}
+            },
+            WM_HOTKEY => post(AppCommand::Hotkey(wparam.0 as i32)),
+            WM_TIMER => post(AppCommand::Timer(wparam.0)),
             WM_DISPLAYCHANGE => {
                 post(AppCommand::Recording(
                     crate::recording::RecordingCommand::DisplayChanged,
                 ));
-                None
+                return None;
             }
             WM_DESTROY => {
                 tray::remove(hwnd);
                 // SAFETY: ends this thread's message loop.
                 unsafe { PostQuitMessage(0) };
-                Some(LRESULT(0))
             }
-            m if m == self.taskbar_created && m != 0 => {
-                // Explorer restarted: the icon is gone and must be added again.
-                tray::add(self.hwnd, WM_APP_TRAY, &self.tray_tip());
-                Some(LRESULT(0))
-            }
-            _ => None,
-        };
-        self.drain();
-        result
+            m if m == self.taskbar_created && m != 0 => post(AppCommand::TrayReAdd),
+            _ => return None,
+        }
+        Some(LRESULT(0))
     }
 }
 
@@ -464,13 +480,13 @@ pub fn start() -> windows::core::Result<()> {
 
     // SAFETY: registering a well-known broadcast message name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    let app = Rc::new(RefCell::new(App {
+    let main_window = Rc::new(RefCell::new(MainWindow { taskbar_created }));
+    let mut app = App {
         hwnd: HWND::default(),
-        taskbar_created,
         overlay: None,
         hotkeys: hotkeys::HotkeyState::default(),
         last_area: None,
-    }));
+    };
     let hwnd = window::create(
         &CreateSpec {
             class: &MAIN_CLASS,
@@ -480,15 +496,13 @@ pub fn start() -> windows::core::Result<()> {
             bounds: PixelRect::new(0, 0, 0, 0),
             owner: None,
         },
-        app.clone(),
+        main_window,
     )?;
     MAIN.with(|m| m.set(hwnd));
     crate::pin::delete_stale_clips_in_background();
-    {
-        let mut a = app.borrow_mut();
-        a.hwnd = hwnd;
-        a.start();
-    }
+    app.hwnd = hwnd;
+    app.start();
+    APP.with(|cell| *cell.borrow_mut() = Some(app));
     // `--capture` starts a capture right away (handy for testing and for shortcuts).
     if std::env::args().any(|a| a == "--capture") {
         post(AppCommand::StartCapture {
