@@ -86,9 +86,10 @@ pub(super) fn register(hwnd: HWND, key: Arc<PinKey>, pin: Rc<RefCell<Pin>>) {
             pin,
         })
     });
-    if HOOK.get().is_none() {
-        install_hook();
-    }
+    // Installed afresh for every new pin: Windows silently drops a low-level hook whose
+    // thread was once too slow to answer (a large save), and nothing would tell us.
+    uninstall_hook();
+    install_hook();
 }
 
 /// A pin is going: forget it (the selection and the hidden pins too).
@@ -401,7 +402,8 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         // SAFETY: for WH_KEYBOARD_LL, lParam points to a KBDLLHOOKSTRUCT for this call.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         if info.vkCode == u32::from(VK_ESCAPE.0) {
-            on_global_escape();
+            // A panic must not unwind out of the hook (that aborts the app): it is dropped.
+            let _ = std::panic::catch_unwind(on_global_escape);
         }
     }
     // SAFETY: passing the event on, as every hook must.

@@ -485,6 +485,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dc_render_target_offers_the_device_context() {
+        let mut surface = LayeredSurface::default();
+        assert!(surface.ensure_target());
+        let (target, _) = surface.target.as_ref().expect("target");
+
+        assert!(target.cast::<ID2D1DeviceContext>().is_ok());
+    }
+
+    #[test]
     fn the_shadow_fades_out_towards_the_window_edge() {
         let alphas: Vec<u8> = (0..8).map(|ring| shadow_alpha(ring, 8, 0x60)).collect();
 

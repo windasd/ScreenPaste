@@ -243,6 +243,8 @@ impl Handler for Pin {
             WM_SHOWWINDOW => {
                 if wparam.0 == 0 {
                     self.hide_loupe();
+                    // A hidden window hears no WM_MOUSELEAVE: ask again once shown.
+                    self.tracking_mouse = false;
                 }
                 return None;
             }

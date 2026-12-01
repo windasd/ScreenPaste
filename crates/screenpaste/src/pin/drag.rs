@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use super::keyboard::ZOOM_STEP;
-use super::{Pin, manager};
+use super::{Pin, layout, manager};
 use crate::app;
 use crate::win::{self as platform, screen};
 
@@ -334,6 +334,9 @@ impl Pin {
             MIN_RESIZE_PX,
         );
         let next = start_state.with_zoom(start_state.zoom() * target.width / start_image.width);
+        // Capped as `present` will cap it, so the anchored corner stays put at the limit.
+        let (sw, sh) = self.source_size();
+        let next = layout::fit_zoom(next, sw, sh, self.inset());
         let (w, h) = self.output_size(&next);
         let at = handle_geometry::resize_anchored(start_image, handle, f64::from(w), f64::from(h));
         self.present(next, at.top_left());

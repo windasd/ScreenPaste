@@ -8,7 +8,8 @@ use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FileSaveDialog, IFileSaveDialog,
+    IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::core::{HRESULT, HSTRING, Result, w};
 
@@ -35,6 +36,9 @@ pub fn ask_save_path(owner: HWND, folder: &Path, file_name: &str) -> Result<Opti
     unsafe {
         let dialog: IFileSaveDialog =
             CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        let options = dialog.GetOptions()?;
+        dialog
+            .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST)?;
         dialog.SetFileTypes(&filters)?;
         dialog.SetFileTypeIndex(1)?;
         dialog.SetDefaultExtension(w!("png"))?;
@@ -54,8 +58,41 @@ pub fn ask_save_path(owner: HWND, folder: &Path, file_name: &str) -> Result<Opti
         let name = item.GetDisplayName(SIGDN_FILESYSPATH)?;
         let path = name.to_string();
         CoTaskMemFree(Some(name.0 as _));
-        Ok(Some(PathBuf::from(
-            path.map_err(|_| windows::core::Error::empty())?,
-        )))
+        let path = PathBuf::from(path.map_err(|_| windows::core::Error::empty())?);
+        let jpeg = dialog.GetFileTypeIndex().is_ok_and(|i| i == JPEG_TYPE);
+        Ok(Some(with_extension(path, jpeg)))
+    }
+}
+
+/// The filter list's JPEG entry (1-based).
+const JPEG_TYPE: u32 = 2;
+
+/// `path` as chosen, given the chosen type's extension when it has none.
+fn with_extension(path: PathBuf, jpeg: bool) -> PathBuf {
+    if path.extension().is_some() {
+        path
+    } else {
+        path.with_extension(if jpeg { "jpg" } else { "png" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_without_extension_takes_the_chosen_type() {
+        assert_eq!(
+            with_extension(PathBuf::from("C:/a/shot"), true),
+            PathBuf::from("C:/a/shot.jpg")
+        );
+        assert_eq!(
+            with_extension(PathBuf::from("C:/a/shot"), false),
+            PathBuf::from("C:/a/shot.png")
+        );
+        assert_eq!(
+            with_extension(PathBuf::from("C:/a/shot.jpeg"), false),
+            PathBuf::from("C:/a/shot.jpeg")
+        );
     }
 }

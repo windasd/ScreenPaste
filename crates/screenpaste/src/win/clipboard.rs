@@ -12,7 +12,7 @@ use screenpaste_core::output::clipboard_format_picker as picker;
 use screenpaste_core::output::clipboard_pin_source::{
     self, ClipboardData, ClipboardPin, DecodedImage, ImageDecoder,
 };
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::Globalization::{CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetObjectW,
@@ -66,16 +66,42 @@ impl Drop for Open {
 }
 
 fn global_from(bytes: &[u8]) -> Option<HGLOBAL> {
-    // SAFETY: the allocation is sized for `bytes` and unlocked before handing it over.
+    // SAFETY: the allocation is sized for `bytes`, unlocked before handing it over, and
+    // freed here when it cannot be filled.
     unsafe {
         let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
         let p = GlobalLock(h) as *mut u8;
         if p.is_null() {
+            let _ = GlobalFree(Some(h));
             return None;
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
         let _ = GlobalUnlock(h);
         Some(h)
+    }
+}
+
+/// Put `bytes` on the open clipboard as `format`. The system owns the memory once it took
+/// it; memory it refused is freed here.
+fn hand_over(_open: &Open, format: u32, bytes: &[u8]) -> bool {
+    let Some(h) = global_from(bytes) else {
+        return false;
+    };
+    // SAFETY: the clipboard is open (`_open`); on failure the HGLOBAL is still ours.
+    unsafe {
+        if SetClipboardData(format, Some(HANDLE(h.0))).is_ok() {
+            return true;
+        }
+        let _ = GlobalFree(Some(h));
+    }
+    false
+}
+
+/// Empty the open clipboard, taking it over for what follows.
+fn empty(_open: &Open) {
+    // SAFETY: the clipboard is open (`_open`).
+    unsafe {
+        let _ = EmptyClipboard();
     }
 }
 
@@ -116,36 +142,26 @@ fn dib_bytes(image: &BgraImage) -> Vec<u8> {
 pub fn set_image(owner: Option<HWND>, image: &BgraImage) -> bool {
     let png = gfx::encode_png(image).ok();
     let dib = dib_bytes(image);
-    let Some(_open) = Open::new(owner) else {
+    let Some(open) = Open::new(owner) else {
         return false;
     };
-    // SAFETY: the clipboard is open; ownership of each HGLOBAL passes to the system.
-    unsafe {
-        let _ = EmptyClipboard();
-        let mut ok = false;
-        if let Some(h) = global_from(&dib) {
-            ok |= SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(h.0))).is_ok();
-        }
-        if let Some(h) = png.as_deref().and_then(global_from) {
-            ok |= SetClipboardData(png_format(), Some(HANDLE(h.0))).is_ok();
-        }
-        ok
-    }
+    empty(&open);
+    let dib_ok = hand_over(&open, u32::from(CF_DIB.0), &dib);
+    let png_ok = png
+        .as_deref()
+        .is_some_and(|png| hand_over(&open, png_format(), png));
+    dib_ok || png_ok
 }
 
 /// Put text on the clipboard.
 pub fn set_text(owner: Option<HWND>, text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes: Vec<u8> = wide.iter().flat_map(|c| c.to_le_bytes()).collect();
-    let Some(_open) = Open::new(owner) else {
+    let Some(open) = Open::new(owner) else {
         return false;
     };
-    // SAFETY: the clipboard is open; ownership of the HGLOBAL passes to the system.
-    unsafe {
-        let _ = EmptyClipboard();
-        global_from(&bytes)
-            .is_some_and(|h| SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(h.0))).is_ok())
-    }
+    empty(&open);
+    hand_over(&open, u32::from(CF_UNICODETEXT.0), &bytes)
 }
 
 /// CF_HDROP's data for `paths`: a DROPFILES header, then the wide paths, each
@@ -172,15 +188,11 @@ fn hdrop_bytes(paths: &[&Path]) -> Vec<u8> {
 /// them). False when the clipboard is busy.
 pub fn set_files(owner: Option<HWND>, paths: &[&Path]) -> bool {
     let bytes = hdrop_bytes(paths);
-    let Some(_open) = Open::new(owner) else {
+    let Some(open) = Open::new(owner) else {
         return false;
     };
-    // SAFETY: the clipboard is open; ownership of the HGLOBAL passes to the system.
-    unsafe {
-        let _ = EmptyClipboard();
-        global_from(&bytes)
-            .is_some_and(|h| SetClipboardData(u32::from(CF_HDROP.0), Some(HANDLE(h.0))).is_ok())
-    }
+    empty(&open);
+    hand_over(&open, u32::from(CF_HDROP.0), &bytes)
 }
 
 /// The clipboard's change counter.
@@ -195,7 +207,11 @@ fn read_global(h: HANDLE) -> Option<Vec<u8>> {
         let g = HGLOBAL(h.0);
         let size = GlobalSize(g);
         let p = GlobalLock(g) as *const u8;
-        if p.is_null() || size == 0 {
+        if p.is_null() {
+            return None;
+        }
+        if size == 0 {
+            let _ = GlobalUnlock(g);
             return None;
         }
         let bytes = std::slice::from_raw_parts(p, size).to_vec();

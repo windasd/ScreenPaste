@@ -85,21 +85,24 @@ pub(crate) fn device_rect(page: &PageMetrics, width: u32, height: u32) -> PixelR
     ))
 }
 
-/// The image's pixels over white, opaque: paper has no alpha.
-pub(crate) fn flatten_on_white(image: &BgraImage) -> Vec<u8> {
-    image
-        .pixels()
-        .chunks_exact(4)
-        .flat_map(|px| {
+/// The image over white as 24-bit BGR rows, each padded to four bytes (what every
+/// printer driver takes): paper has no alpha.
+pub(crate) fn bgr_on_white(image: &BgraImage) -> Vec<u8> {
+    let width = image.width() as usize;
+    let stride = (width * 3).div_ceil(4) * 4;
+    let mut out = Vec::with_capacity(stride * image.height() as usize);
+    for row in image.pixels().chunks_exact(image.stride().max(1)) {
+        for px in row.chunks_exact(4) {
             let lift = 255 - px[3];
-            [
+            out.extend([
                 px[0].saturating_add(lift),
                 px[1].saturating_add(lift),
                 px[2].saturating_add(lift),
-                255,
-            ]
-        })
-        .collect()
+            ]);
+        }
+        out.resize(out.len() + (stride - width * 3), 0);
+    }
+    out
 }
 
 /// The device mode and names the print dialog works on, freed when dropped.
@@ -226,14 +229,14 @@ fn print_page(
         lpszDocName: PCWSTR(name.as_ptr()),
         ..Default::default()
     };
-    let pixels = flatten_on_white(image);
+    let pixels = bgr_on_white(image);
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
             biWidth: image.width() as i32,
             biHeight: -(image.height() as i32), // top-down
             biPlanes: 1,
-            biBitCount: 32,
+            biBitCount: 24,
             biCompression: BI_RGB.0,
             ..Default::default()
         },
@@ -272,7 +275,8 @@ fn print_page(
             DIB_RGB_COLORS,
             SRCCOPY,
         );
-        if lines == 0 {
+        // 0 or GDI_ERROR: nothing was drawn.
+        if lines <= 0 {
             let message = last_error();
             AbortDoc(dc);
             return Err(message);
@@ -327,8 +331,12 @@ mod tests {
     fn paper_shows_white_where_the_image_is_transparent() {
         let image = BgraImage::new(1, 1);
 
-        assert_eq!(flatten_on_white(&image), vec![255, 255, 255, 255]);
-        let opaque = BgraImage::filled(1, 1, Color::from_rgb(1, 2, 3));
-        assert_eq!(flatten_on_white(&opaque), vec![3, 2, 1, 255]);
+        // One pixel per row, padded to four bytes.
+        assert_eq!(bgr_on_white(&image), vec![255, 255, 255, 0]);
+        let opaque = BgraImage::filled(2, 2, Color::from_rgb(1, 2, 3));
+        assert_eq!(
+            bgr_on_white(&opaque),
+            vec![3, 2, 1, 3, 2, 1, 0, 0, 3, 2, 1, 3, 2, 1, 0, 0]
+        );
     }
 }

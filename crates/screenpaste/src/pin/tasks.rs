@@ -18,8 +18,8 @@ use screenpaste_core::output::pin_transform_state::PinTransformState;
 use screenpaste_core::settings::loc;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, IsWindowVisible, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO, MESSAGEBOX_STYLE,
-    MessageBoxW, SW_HIDE, SW_SHOW, ShowWindow,
+    IDYES, IsWindowVisible, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_YESNO,
+    MESSAGEBOX_STYLE, MessageBoxW, SW_HIDE, SW_SHOW, ShowWindow,
 };
 use windows::core::HSTRING;
 
@@ -92,7 +92,7 @@ fn message_box(pin: isize, text: &str, caption: &str, style: MESSAGEBOX_STYLE) -
             Some(owner),
             &HSTRING::from(text),
             &HSTRING::from(caption),
-            style,
+            style | MB_SETFOREGROUND,
         )
     };
     answer == IDYES
