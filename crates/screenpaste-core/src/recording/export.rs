@@ -150,7 +150,7 @@ pub fn parse_progress(line: &str, duration_seconds: f64) -> Option<f64> {
 }
 
 /// `HH:MM:SS.ffffff` (hours may exceed 23, a leading `-` negates) in seconds.
-fn parse_clock(text: &str) -> Option<f64> {
+pub(super) fn parse_clock(text: &str) -> Option<f64> {
     let (negative, body) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text),
