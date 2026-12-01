@@ -139,9 +139,9 @@ impl Overlay {
         }
         self.keys.swallow_char = handled;
         self.refresh();
-        // Alt itself is always taken: its release must never put the window in menu mode
-        // (WM_SYSKEYUP is handled for the same reason).
-        handled || is_alt(key)
+        // Alt and F10 are always taken: they must never put the window in menu mode, which
+        // would eat the next key (WM_SYSKEYUP is handled for the same reason).
+        handled || is_alt(key) || key == Key::F10
     }
 
     /// WM_KEYUP / WM_SYSKEYUP: the end of a hold, a held move, or a modifier tap.
