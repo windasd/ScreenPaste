@@ -10,7 +10,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
@@ -222,6 +221,3 @@ pub fn point_of(lparam: LPARAM) -> (i32, i32) {
     let v = lparam.0 as u32;
     ((v & 0xFFFF) as i16 as i32, (v >> 16) as i16 as i32)
 }
-
-/// Pointer-sized user data for a handler that needs a back reference.
-pub type UserData = *const c_void;

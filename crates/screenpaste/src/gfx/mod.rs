@@ -1,6 +1,7 @@
 //! Direct2D, DirectWrite and WIC: the factories (one set per UI thread), image encoding and
 //! decoding, and conversions between core geometry and Direct2D types.
 
+pub mod annotations;
 pub mod paint;
 pub mod surface;
 

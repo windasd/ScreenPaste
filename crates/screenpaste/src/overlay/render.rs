@@ -1,12 +1,17 @@
 //! Drawing the overlay: the frozen screenshot, the dark mask around the lit area, its
-//! outline and size, and the loupe that follows the cursor while framing.
+//! outline, handles and size, the annotations with the one being drawn, the toolbar, and
+//! the loupe that follows the cursor while framing.
 
 use screenpaste_core::color::Color;
+use screenpaste_core::editor::annotation::AnnotationKind;
 use screenpaste_core::editor::color_format::{self, ColorFormatKind};
+use screenpaste_core::editor::handle_geometry;
 use screenpaste_core::geom::{Point, Rect};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
+use super::editor::index_of;
 use super::{Overlay, Phase};
+use crate::gfx::annotations::Scene;
 use crate::gfx::bitmap_of;
 use crate::gfx::paint::{Font, Painter};
 use crate::win::screen;
@@ -30,11 +35,24 @@ pub(super) fn frame(o: &mut Overlay, p: &Painter, generation: u64) {
         p.bitmap(bmp, size, None, 1.0, false);
     }
 
+    if let (Phase::Editing { selection }, Some(bmp)) = (&o.phase, &bitmap) {
+        let selection = *selection;
+        draw_annotations(o, p, generation, bmp, selection);
+    }
+
     match o.lit_rect() {
         Some(lit) => {
             mask_around(p, &size, &lit);
             match &o.phase {
-                Phase::Editing { .. } => p.stroke_rect(lit.inflate(0.75, 0.75), ACCENT, 1.5),
+                Phase::Editing { selection } => {
+                    p.stroke_rect(selection.inflate(0.75, 0.75), ACCENT, 1.5);
+                    let handle = o.handle_size(*selection);
+                    for t in handle_geometry::place(*selection, handle, false) {
+                        let r = Rect::new(t.x, t.y, handle, handle);
+                        p.fill_rect(r, Color::WHITE);
+                        p.stroke_rect(r.inflate(-0.5, -0.5), ACCENT, 1.0);
+                    }
+                }
                 Phase::Selecting {
                     drag_start: Some(_),
                     ..
@@ -46,10 +64,79 @@ pub(super) fn frame(o: &mut Overlay, p: &Painter, generation: u64) {
         None => p.fill_rect(size, MASK),
     }
 
+    if let Some(t) = &o.toolbar {
+        t.draw(p, &o.toolbar_state());
+    }
+
     if matches!(o.phase, Phase::Selecting { .. }) {
         if let Some(bmp) = &bitmap {
             loupe(o, p, bmp);
         }
+    }
+}
+
+/// The annotations inside the region, the one being framed or inked, the text being typed
+/// with its caret, and the selected annotation's box.
+fn draw_annotations(
+    o: &mut Overlay,
+    p: &Painter,
+    generation: u64,
+    bmp: &ID2D1Bitmap,
+    selection: Rect,
+) {
+    let shift = crate::win::modifiers().contains(screenpaste_core::input::key::ModifierKeys::SHIFT);
+    let scene = Scene {
+        source: &o.shot,
+        source_bitmap: bmp,
+    };
+    p.push_clip(selection);
+    o.cache
+        .draw_all(p, generation, &scene, &o.editor.annotations);
+    if let Some(preview) = o.editor.preview(shift) {
+        o.cache.draw(p, &scene, &preview);
+    }
+    if let Some(text) = o.editor.text_preview() {
+        o.cache.draw(p, &scene, &text);
+        if let AnnotationKind::Text {
+            origin,
+            size,
+            style,
+            ..
+        } = &text.kind
+        {
+            let caret_x = origin.x
+                + if o.editor.text.as_ref().is_some_and(|t| t.text.is_empty()) {
+                    0.0
+                } else {
+                    size.width
+                };
+            let line_h = style.size * 1.33;
+            let caret_y = origin.y + (size.height - line_h).max(0.0);
+            p.fill_rect(
+                Rect::new(caret_x, caret_y, 1.5, line_h),
+                style.color.with_alpha(255),
+            );
+            p.dashed_rect(
+                Rect::new(
+                    origin.x - 3.0,
+                    origin.y - 2.0,
+                    size.width + 6.0,
+                    size.height + 4.0,
+                ),
+                ACCENT,
+            );
+        }
+    }
+    p.pop_clip();
+    o.cache.retain(&o.editor.annotations);
+
+    if let Some(i) = o
+        .editor
+        .selected
+        .and_then(|id| index_of(&o.editor.annotations, id))
+    {
+        let b = o.editor.annotations[i].bounds().inflate(3.0, 3.0);
+        p.dashed_rect(b, ACCENT);
     }
 }
 
@@ -157,12 +244,9 @@ fn loupe(o: &Overlay, p: &Painter, bmp: &ID2D1Bitmap) {
         Color::WHITE,
     );
     if let Some(c) = o.shot.pixel(cx, cy) {
-        p.fill_rect(Rect::new(info.x + 8.0, info.y + 26.0, 12.0, 12.0), c);
-        p.stroke_rect(
-            Rect::new(info.x + 8.0, info.y + 26.0, 12.0, 12.0),
-            Color::from_argb(0x66, 255, 255, 255),
-            1.0,
-        );
+        let swatch = Rect::new(info.x + 8.0, info.y + 26.0, 12.0, 12.0);
+        p.fill_rect(swatch, c);
+        p.stroke_rect(swatch, Color::from_argb(0x66, 255, 255, 255), 1.0);
         let text = color_format::format(c, ColorFormatKind::Hex);
         p.text_at(
             &text,
