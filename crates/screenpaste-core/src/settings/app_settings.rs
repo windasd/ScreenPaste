@@ -283,6 +283,28 @@ impl AppSettings {
         std::fs::write(path, self.to_json())
     }
 
+    /// Apply what changed from `before` to `after` onto `self`, property by property, so a
+    /// window that edited a snapshot does not undo changes made elsewhere meanwhile (a "don't
+    /// ask again" ticked in a dialog while the settings window was open).
+    pub fn merge_changes(&mut self, before: &AppSettings, after: &AppSettings) {
+        use serde_json::Value;
+        let (Ok(Value::Object(before)), Ok(Value::Object(after)), Ok(Value::Object(mut current))) = (
+            serde_json::to_value(before),
+            serde_json::to_value(after),
+            serde_json::to_value(&*self),
+        ) else {
+            return;
+        };
+        for (key, value) in after {
+            if before.get(&key) != Some(&value) {
+                current.insert(key, value);
+            }
+        }
+        if let Ok(merged) = serde_json::from_value(Value::Object(current)) {
+            *self = merged;
+        }
+    }
+
     /// Fill in the default save folder when none is set (the C# default was computed from
     /// the user's Pictures folder, which only the platform layer knows).
     pub fn ensure_save_directory(&mut self, default_dir: &str) {
@@ -340,6 +362,25 @@ mod tests {
     fn load_falls_back_to_defaults() {
         let s = AppSettings::load(Path::new("Z:/definitely/missing/settings.json"));
         assert_eq!(s, AppSettings::default());
+    }
+
+    #[test]
+    fn merge_changes_keeps_what_others_changed_meanwhile() {
+        let before = AppSettings::default();
+        let after = AppSettings {
+            pen_width: 9.0,
+            ..before.clone()
+        };
+        let mut current = AppSettings {
+            confirm_discard_edits: false,
+            ..before.clone()
+        };
+        current.merge_changes(&before, &after);
+        assert_eq!(current.pen_width, 9.0);
+        assert!(
+            !current.confirm_discard_edits,
+            "an untouched property keeps its newer value"
+        );
     }
 
     #[test]

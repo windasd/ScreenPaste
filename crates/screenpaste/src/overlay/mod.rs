@@ -33,7 +33,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use screenpaste_core::color::Color;
-use screenpaste_core::editor::tool_defaults::{self, ToolDefaults};
+use screenpaste_core::editor::tool_defaults::ToolDefaults;
 use screenpaste_core::geom::{PixelRect, Point, Rect};
 use screenpaste_core::image::BgraImage;
 use screenpaste_core::rendering::cursor_alpha::CursorSnapshot;
@@ -352,21 +352,23 @@ impl Overlay {
     /// Settings window set meanwhile (C# `PersistSettings`).
     fn persist_settings(&self) {
         let now = self.editor.defaults.clone();
-        let colors: Vec<String> = self
-            .custom_colors
-            .iter()
-            .map(|c| tool_defaults::hex(*c))
-            .collect();
         if now == self.start_defaults && self.custom_colors == self.start_custom_colors {
             return;
         }
         let start = self.start_defaults.clone();
         let colors_changed = self.custom_colors != self.start_custom_colors;
+        let (start_colors, now_colors) =
+            (self.start_custom_colors.clone(), self.custom_colors.clone());
         app::update_settings(move |s| {
             let current = ToolDefaults::from_settings(s);
             ToolDefaults::merge(&start, &now, &current).write_to(s);
             if colors_changed {
-                s.custom_colors = colors;
+                // Merge, not overwrite: a recording editor or the colour picker may have
+                // changed the swatches while this capture was open.
+                use screenpaste_core::editor::custom_colors;
+                let current = custom_colors::read(&s.custom_colors);
+                let merged = custom_colors::merge(&start_colors, &now_colors, &current);
+                s.custom_colors = custom_colors::to_settings(&merged);
             }
         });
     }

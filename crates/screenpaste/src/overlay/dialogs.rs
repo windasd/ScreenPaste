@@ -71,21 +71,25 @@ pub(super) fn confirm(
         return;
     }
     let (title, message, confirm_label) = question.texts();
+    let owner = o.hwnd;
     // The themed, non-modal confirmation; it saves "don't ask again" itself and answers
-    // outside every window handler.
-    crate::ui::confirm_discard::ask(
-        crate::ui::confirm_discard::Request {
-            title: Some(title),
-            message: Some(message),
-            confirm: Some(confirm_label),
-            owner: Some(o.hwnd),
-        },
-        Box::new(move |discard| {
-            if discard {
-                with_overlay(yes);
-            } else {
-                with_overlay(no);
-            }
-        }),
-    );
+    // outside every window handler. Opened from the command handling: opening it disables
+    // the overlay, which must hear that (lost capture, deactivation) with no borrow held.
+    run_later(move || {
+        crate::ui::confirm_discard::ask(
+            crate::ui::confirm_discard::Request {
+                title: Some(title),
+                message: Some(message),
+                confirm: Some(confirm_label),
+                owner: Some(owner),
+            },
+            Box::new(move |discard| {
+                if discard {
+                    with_overlay(yes);
+                } else {
+                    with_overlay(no);
+                }
+            }),
+        );
+    });
 }

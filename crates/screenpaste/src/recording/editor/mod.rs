@@ -30,7 +30,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use screenpaste_core::color::Color;
-use screenpaste_core::editor::tool_defaults::{ToolDefaults, hex};
+use screenpaste_core::editor::tool_defaults::ToolDefaults;
 use screenpaste_core::geom::{Matrix, PixelRect, Point, Size};
 use screenpaste_core::image::BgraImage;
 use screenpaste_core::input::key_chord::KeyChord;
@@ -698,15 +698,19 @@ impl Editor {
         let start = self.start_defaults.clone();
         let edited = self.defaults.clone();
         let custom = (self.custom != self.start_custom)
-            .then(|| self.custom.iter().map(|c| hex(*c)).collect::<Vec<_>>());
+            .then(|| (self.start_custom.clone(), self.custom.clone()));
         let format = self.format.token().to_owned();
         app::update_settings(move |s| {
             if edited != start {
                 let current = ToolDefaults::from_settings(s);
                 ToolDefaults::merge(&start, &edited, &current).write_to(s);
             }
-            if let Some(custom) = custom {
-                s.custom_colors = custom;
+            if let Some((start, now)) = custom {
+                // Merge, not overwrite: a capture may have changed the swatches meanwhile.
+                use screenpaste_core::editor::custom_colors;
+                let current = custom_colors::read(&s.custom_colors);
+                s.custom_colors =
+                    custom_colors::to_settings(&custom_colors::merge(&start, &now, &current));
             }
             s.record_format = format;
         });

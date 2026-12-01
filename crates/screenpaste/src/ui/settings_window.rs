@@ -447,7 +447,11 @@ impl Handler for SettingsWindow {
             WM_COMMAND => {
                 let (id, code) = super::command_of(wparam);
                 if id == IDOK {
-                    app::update_settings(|s| ui.save(s));
+                    // Only what the window changed lands on the settings as they are now.
+                    let before = app::settings();
+                    let mut edited = before.clone();
+                    ui.save(&mut edited);
+                    app::update_settings(|s| s.merge_changes(&before, &edited));
                     close(hwnd);
                     app::post(AppCommand::ApplySettingsChanged);
                 } else if id != IDCANCEL && code == BN_CLICKED && lparam.0 != 0 {

@@ -78,7 +78,10 @@ pub enum AppCommand {
     OpenSaveFolder,
     Exit,
     /// A window handler panicked: close the capture and say so.
-    HandlerPanicked(String),
+    HandlerPanicked {
+        hwnd: isize,
+        text: String,
+    },
     /// A capture in a snip mode that picks its area up front (hotkeys).
     SnipMode(CaptureMode),
     /// An area was snipped (screen px): the last area for R / Shift+R and LastAreaCopy.
@@ -195,6 +198,8 @@ fn local_time() -> windows::Win32::Foundation::SYSTEMTIME {
 /// The app's state, owned by the main window's handler.
 struct App {
     hwnd: HWND,
+    /// Exit ran: the queue is only drained from now on.
+    exiting: bool,
     overlay: Option<HWND>,
     hotkeys: hotkeys::HotkeyState,
     /// The last snipped area (screen px), for LastAreaCopy.
@@ -242,6 +247,8 @@ impl App {
                 win::shell_open(&dir);
             }
             AppCommand::Exit => {
+                // Whatever is still queued is dropped (see `drain`).
+                self.exiting = true;
                 // Open recording editors delete their intermediate clips as they close.
                 crate::recording::close_all();
                 if let Some(o) = self.overlay.take() {
@@ -255,20 +262,31 @@ impl App {
                     let _ = DestroyWindow(self.hwnd);
                 }
             }
-            AppCommand::HandlerPanicked(text) => {
+            AppCommand::HandlerPanicked { hwnd, text } => {
                 log_error(&text);
-                if let Some(o) = self.overlay.take() {
-                    // SAFETY: destroying our own overlay window.
-                    unsafe {
-                        let _ = DestroyWindow(o);
+                // Only a panic in the capture (or one that took it down) closes it; a pin's
+                // or an editor's leaves the user's capture alone.
+                let overlay_hit = self
+                    .overlay
+                    .is_some_and(|o| o.0 as isize == hwnd || !is_window(o));
+                if overlay_hit {
+                    if let Some(o) = self.overlay.take() {
+                        if is_window(o) {
+                            // SAFETY: destroying our own overlay window.
+                            unsafe {
+                                let _ = DestroyWindow(o);
+                            }
+                        }
                     }
+                    // Its WM_DESTROY may never report the close: pins must take focus again.
+                    crate::pin::set_capture_active(false);
+                    tray::balloon(
+                        self.hwnd,
+                        "ScreenPaste",
+                        &loc::tf("msg.captureFail", &[&text]),
+                        BalloonIcon::Error,
+                    );
                 }
-                tray::balloon(
-                    self.hwnd,
-                    "ScreenPaste",
-                    &loc::tf("msg.captureFail", &[&text]),
-                    BalloonIcon::Error,
-                );
             }
             AppCommand::SnipMode(mode) => self.start_snip_mode(mode),
             AppCommand::AreaSnipped(area) => self.last_area = Some(area),
@@ -323,6 +341,11 @@ impl App {
     }
 
     fn start_capture(&mut self, mode: CaptureMode, preset: Option<PixelRect>) {
+        // A capture that closed before its CaptureClosed was handled is gone already.
+        if self.overlay.is_some_and(|o| !is_window(o)) {
+            self.overlay = None;
+            crate::pin::set_capture_active(false);
+        }
         if let Some(o) = self.overlay {
             crate::overlay::activate(o);
             return;
@@ -436,9 +459,18 @@ impl App {
             let Some(cmd) = QUEUE.with(|q| q.borrow_mut().pop_front()) else {
                 break;
             };
-            self.run(cmd);
+            // After Exit nothing more runs: no tray icon added back, no capture opened.
+            if !self.exiting {
+                self.run(cmd);
+            }
         }
     }
+}
+
+/// Whether `hwnd` is still a window.
+fn is_window(hwnd: HWND) -> bool {
+    // SAFETY: IsWindow accepts any handle value.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)).as_bool() }
 }
 
 /// Run every queued command. Called by the message loop after each message, never from a
@@ -501,13 +533,19 @@ pub fn start() -> windows::core::Result<()> {
     loc::init(Some(&s.language), &win::ui_culture());
     SETTINGS.with(|cell| *cell.borrow_mut() = s);
 
-    window::set_panic_hook(|_, text| post(AppCommand::HandlerPanicked(text)));
+    window::set_panic_hook(|hwnd, text| {
+        post(AppCommand::HandlerPanicked {
+            hwnd: hwnd.0 as isize,
+            text,
+        })
+    });
 
     // SAFETY: registering a well-known broadcast message name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let main_window = Rc::new(RefCell::new(MainWindow { taskbar_created }));
     let mut app = App {
         hwnd: HWND::default(),
+        exiting: false,
         overlay: None,
         hotkeys: hotkeys::HotkeyState::default(),
         last_area: None,

@@ -528,16 +528,20 @@ impl Overlay {
             // The overlay keeps its own swatches and saves them when the capture ends.
             remember: false,
         };
-        crate::ui::color_picker::open(
-            request,
-            Box::new(|picked| {
-                let Some(picked) = picked else { return };
-                with_overlay(|o| {
-                    o.editor.apply_picked_color(picked.rgb, picked.opacity);
-                    o.add_custom_color(picked.rgb);
-                });
-            }),
-        );
+        // From the command handling: opening the picker disables the overlay, which must
+        // hear that (lost capture, deactivation) with no borrow held.
+        run_later(move || {
+            crate::ui::color_picker::open(
+                request,
+                Box::new(|picked| {
+                    let Some(picked) = picked else { return };
+                    with_overlay(|o| {
+                        o.editor.apply_picked_color(picked.rgb, picked.opacity);
+                        o.add_custom_color(picked.rgb);
+                    });
+                }),
+            );
+        });
     }
 
     /// Remember a picked colour as a swatch (the oldest goes past the limit).

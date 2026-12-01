@@ -56,12 +56,33 @@ pub fn forget(colors: &[Color], color: Color) -> Vec<Color> {
     colors.iter().copied().filter(|&c| c != color).collect()
 }
 
+/// What a capture or an editor did to the swatches (from `start` to `now`) applied onto
+/// `current`, the list as saved meanwhile by others: their additions and removals are kept.
+pub fn merge(start: &[Color], now: &[Color], current: &[Color]) -> Vec<Color> {
+    let kept: Vec<Color> = current
+        .iter()
+        .copied()
+        .filter(|c| now.contains(c) || !start.contains(c))
+        .collect();
+    now.iter()
+        .filter(|c| !start.contains(c))
+        .fold(kept, |list, &c| remember(&list, c))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn grey(v: u8) -> Color {
         Color::from_rgb(v, v, v)
+    }
+
+    #[test]
+    fn merge_keeps_both_sides_additions_and_removals() {
+        let (a, b, c, d) = (grey(1), grey(2), grey(3), grey(4));
+        // this side removed a and added c; meanwhile another added d
+        let merged = merge(&[a, b], &[b, c], &[a, b, d]);
+        assert_eq!(merged, vec![b, d, c]);
     }
 
     #[test]
