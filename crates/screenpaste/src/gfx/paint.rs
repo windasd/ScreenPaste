@@ -20,10 +20,10 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteTextFormat,
-    IDWriteTextLayout,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::core::{HSTRING, Result};
 use windows_numerics::Vector2;
@@ -146,6 +146,73 @@ pub fn measure_text(text: &str, font: &Font<'_>) -> Size {
     layout_text(text, font).map(|(_, s)| s).unwrap_or_default()
 }
 
+/// Where a caret before UTF-16 index `index` of `text` (laid out in `font`) sits: its top
+/// relative to the layout's top-left, and the line's height.
+pub fn caret_position(text: &str, font: &Font<'_>, index: usize) -> (Point, f64) {
+    let fallback = (Point::new(0.0, 0.0), font.size * 1.33);
+    let Ok((layout, _)) = layout_text(text, font) else {
+        return fallback;
+    };
+    let (mut x, mut y) = (0f32, 0f32);
+    let mut m = DWRITE_HIT_TEST_METRICS::default();
+    // SAFETY: out pointers to locals; the layout lives for the call.
+    let ok = unsafe {
+        layout
+            .HitTestTextPosition(index as u32, false, &mut x, &mut y, &mut m)
+            .is_ok()
+    };
+    if !ok {
+        return fallback;
+    }
+    (Point::new(x as f64, m.top as f64), m.height as f64)
+}
+
+/// The family names of the installed fonts, sorted case-insensitively (the text tool's font
+/// list).
+pub fn system_font_families() -> Vec<String> {
+    let mut names = Vec::new();
+    // SAFETY: plain DirectWrite enumeration; every string buffer is sized from its length.
+    unsafe {
+        let Ok(factory) = dwrite() else {
+            return names;
+        };
+        let mut collection = None;
+        if factory
+            .GetSystemFontCollection(&mut collection, false)
+            .is_err()
+        {
+            return names;
+        }
+        let Some(collection) = collection else {
+            return names;
+        };
+        for i in 0..collection.GetFontFamilyCount() {
+            let Ok(family) = collection.GetFontFamily(i) else {
+                continue;
+            };
+            let Ok(list) = family.GetFamilyNames() else {
+                continue;
+            };
+            let mut index = 0u32;
+            let mut exists = windows::core::BOOL(0);
+            let _ = list.FindLocaleName(&HSTRING::from("en-us"), &mut index, &mut exists);
+            if !exists.as_bool() {
+                index = 0;
+            }
+            let Ok(len) = list.GetStringLength(index) else {
+                continue;
+            };
+            let mut buf = vec![0u16; len as usize + 1];
+            if list.GetString(index, &mut buf).is_ok() {
+                names.push(String::from_utf16_lossy(&buf[..len as usize]));
+            }
+        }
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// Drawing helpers over one render target.
 pub struct Painter {
     rt: ID2D1RenderTarget,
@@ -260,6 +327,21 @@ impl Painter {
         unsafe {
             self.rt
                 .DrawRectangle(&rect_f(r), self.brush(c), 1.0, style.as_ref())
+        }
+    }
+
+    /// A dashed outline `width` px wide, drawn inside `r` (the dashes scale with the width).
+    pub fn dashed_rect_width(&self, r: Rect, c: Color, width: f64) {
+        let style = self.stroke_style(&self.dash, true);
+        let half = width / 2.0;
+        let r = r.inflate(-half, -half);
+        if r.is_empty() {
+            return;
+        }
+        // SAFETY: as above.
+        unsafe {
+            self.rt
+                .DrawRectangle(&rect_f(r), self.brush(c), width as f32, style.as_ref())
         }
     }
 

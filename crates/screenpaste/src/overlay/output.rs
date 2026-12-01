@@ -1,75 +1,243 @@
-//! The capture's result (C# `CaptureOverlayWindow.Output.cs` + `Compositor`): the region's
-//! pixels with every annotation drawn in, rendered off screen by the same annotation
-//! renderer the overlay uses, then copied, saved or pinned.
+//! The capture's outputs (C# `CaptureOverlayWindow.Output.cs`). Copy, save, quick save, pin,
+//! print and copy as a file flatten the annotations onto the area and then leave the capture
+//! (not when a save or print dialog is cancelled, or the file could not be copied),
+//! remembering the snip for R and , / . (history.rs); V only copies the area's size. Enter, a
+//! double-click on the area with no tool and a middle-click inside it run the configurable
+//! [`OutputAction`]s, Shift+click on Save quick-saves, and Space shows or hides the toolbar. A
+//! snip mode (Ctrl+F1 and the extra hotkeys) runs its output as soon as the area is chosen.
 
-use screenpaste_core::editor::annotation::Annotation;
-use screenpaste_core::geom::{Matrix, PixelRect, Rect};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use screenpaste_core::editor::output_action::{self, OutputAction};
+use screenpaste_core::geom::PixelRect;
 use screenpaste_core::image::BgraImage;
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
-};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_RENDER_TARGET_USAGE_NONE,
-};
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Imaging::{GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand};
-use windows::core::Result;
+use screenpaste_core::output::clipboard_files::{self, LocalTimestamp};
+use screenpaste_core::settings::loc;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow};
 
-use crate::gfx::annotations::{AnnotationCache, Scene};
-use crate::gfx::paint::Painter;
-use crate::gfx::{bitmap_of, d2d, wic};
+use super::Overlay;
+use super::dialogs::{run_later, with_overlay};
+use crate::app::{self, AppCommand, CaptureMode};
+use crate::gfx;
+use crate::win::dialogs::{self as win_dialogs, ImageFormat};
+use crate::win::print::{self, Printed};
+use crate::win::tray::BalloonIcon;
+use crate::win::{self as platform, clipboard, paths};
 
-/// `region` of `shot` with `annotations` drawn over it, as one opaque image.
-pub(super) fn compose(
-    shot: &BgraImage,
-    region: Rect,
-    annotations: &[Annotation],
-) -> Result<BgraImage> {
-    let area = PixelRect::rounded(&region);
-    let (w, h) = (area.width.max(1) as u32, area.height.max(1) as u32);
-    if annotations.is_empty() {
-        // Nothing drawn: the pixels as captured.
-        if let Some(img) = shot.crop(area) {
-            return Ok(img);
+/// The file name a save suggests, without its extension.
+fn suggested_name() -> String {
+    format!("ScreenPaste_{}", app::file_stamp())
+}
+
+/// Encode `img` as the file's extension asks (PNG, JPEG, BMP) and write it.
+pub(super) fn save_to(img: &BgraImage, path: &Path) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let bytes = gfx::encode_image(img, ImageFormat::of_path(path)).map_err(|e| e.message())?;
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
+/// Show our own window again (after a printer's dialog), with the keyboard.
+fn show_again(hwnd: HWND) {
+    // SAFETY: showing and activating our own window.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// Local time to the millisecond, for the copy-as-file name.
+fn local_timestamp() -> LocalTimestamp {
+    // SAFETY: GetLocalTime has no preconditions.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    LocalTimestamp {
+        year: t.wYear,
+        month: t.wMonth as u8,
+        day: t.wDay as u8,
+        hour: t.wHour as u8,
+        minute: t.wMinute as u8,
+        second: t.wSecond as u8,
+        millisecond: t.wMilliseconds,
+    }
+}
+
+impl Overlay {
+    /// The area was just chosen: a snip mode that ends in an output runs it now.
+    pub(super) fn finish_for_mode(&mut self) {
+        let action = match self.mode {
+            CaptureMode::Copy | CaptureMode::LastAreaCopy | CaptureMode::FullScreenCopy => {
+                OutputAction::Copy
+            }
+            CaptureMode::Pin => OutputAction::Pin,
+            CaptureMode::CopyAndPin => OutputAction::CopyAndPin,
+            CaptureMode::Normal | CaptureMode::ActiveWindow | CaptureMode::ActiveScreen => {
+                OutputAction::None
+            }
+        };
+        self.run_output_action(action);
+    }
+
+    /// Run a configurable action (nothing for [`OutputAction::None`]).
+    pub(super) fn run_output_action(&mut self, action: OutputAction) {
+        match action {
+            OutputAction::None => {}
+            OutputAction::Copy => self.export(|o, img| {
+                // Copy leaves even if another app kept the clipboard locked.
+                clipboard::set_image(Some(o.hwnd), img);
+            }),
+            OutputAction::Pin => self.export(|o, img| o.pin(img)),
+            OutputAction::CopyAndPin => self.export(|o, img| {
+                clipboard::set_image(Some(o.hwnd), img);
+                o.pin(img);
+            }),
+            OutputAction::QuickSave => self.export(|_, img| quick_save(img)),
+            OutputAction::Save => self.save_as(),
         }
     }
-    // SAFETY: a WIC-backed render target drawn once and read back; every object lives in
-    // this function.
-    unsafe {
-        let bitmap =
-            wic()?.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand)?;
-        let props = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            usage: D2D1_RENDER_TARGET_USAGE_NONE,
-            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
-        };
-        let target = d2d()?.CreateWicBitmapRenderTarget(&bitmap, &props)?;
-        let painter = Painter::new(&target)?;
-        let source_bitmap = bitmap_of(&target, shot)?;
 
-        target.BeginDraw();
-        painter.set_transform(&Matrix::translation(-area.x as f64, -area.y as f64));
-        let full = Rect::new(0.0, 0.0, shot.width() as f64, shot.height() as f64);
-        painter.bitmap(&source_bitmap, full, None, 1.0, false);
-        let scene = Scene {
-            source: shot,
-            source_bitmap: &source_bitmap,
+    /// Flatten, hand the image to `output`, and leave the capture.
+    fn export(&mut self, output: impl FnOnce(&Overlay, &BgraImage)) {
+        let Some(img) = self.flatten() else {
+            return;
         };
-        AnnotationCache::default().draw_all(&painter, 0, &scene, annotations);
-        target.EndDraw(None, None)?;
-
-        let mut pixels = vec![0u8; w as usize * h as usize * 4];
-        bitmap.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
-        let mut img =
-            BgraImage::from_pixels(w, h, pixels).ok_or_else(windows::core::Error::empty)?;
-        img.make_opaque();
-        Ok(img)
+        output(self, &img);
+        self.leave(&img);
     }
+
+    /// The output went out: remember the snip and leave (closing keeps the tools' settings).
+    pub(super) fn leave(&mut self, img: &BgraImage) {
+        self.record_snip(img);
+        let area = PixelRect::rounded(&self.selection);
+        app::post(AppCommand::AreaSnipped(PixelRect::new(
+            area.x + self.screen.x,
+            area.y + self.screen.y,
+            area.width,
+            area.height,
+        )));
+        self.close();
+    }
+
+    /// A pin of the image, over the spot it was captured from.
+    fn pin(&self, img: &BgraImage) {
+        let at = (
+            self.selection.x.round() as i32 + self.screen.x,
+            self.selection.y.round() as i32 + self.screen.y,
+        );
+        app::post(AppCommand::Pin {
+            image: Arc::new(img.clone()),
+            at,
+        });
+    }
+
+    /// The Save button or key: ask where (PNG, JPEG or BMP), then leave; a cancelled dialog
+    /// keeps editing.
+    fn save_as(&mut self) {
+        let Some(img) = self.flatten() else {
+            return;
+        };
+        let owner = self.hwnd;
+        let dir = PathBuf::from(app::settings().save_directory);
+        let name = suggested_name();
+        run_later(move || {
+            let _ = std::fs::create_dir_all(&dir);
+            let Some(path) = win_dialogs::save_image_path(owner, &dir, &name) else {
+                return;
+            };
+            match save_to(&img, &path) {
+                Ok(()) => {
+                    with_overlay(|o| o.leave(&img));
+                }
+                Err(e) => platform::message_box(Some(owner), &e, true),
+            }
+        });
+    }
+
+    /// The Save button: Shift+click saves straight into the default folder.
+    pub(super) fn save_clicked(&mut self, shift: bool) {
+        if shift {
+            self.run_output_action(OutputAction::QuickSave);
+        } else {
+            self.run_output_action(OutputAction::Save);
+        }
+    }
+
+    /// Ctrl+P: print on one page, then leave; a cancelled dialog keeps editing. Once a
+    /// printer is chosen the overlay hides, so a printer's own dialog cannot open behind this
+    /// topmost window, and it comes back if the job is cancelled there or fails.
+    pub(super) fn print(&mut self) {
+        let Some(img) = self.flatten() else {
+            return;
+        };
+        let owner = self.hwnd;
+        run_later(move || {
+            let hide = || {
+                // SAFETY: hiding our own window; shown again unless the job went out.
+                unsafe {
+                    let _ = ShowWindow(owner, SW_HIDE);
+                }
+            };
+            match print::print_image(owner, &img, &loc::t("app.name"), hide) {
+                Ok(Printed::Yes) => {
+                    with_overlay(|o| o.leave(&img));
+                }
+                Ok(Printed::Cancelled) => show_again(owner),
+                Err(e) => {
+                    show_again(owner);
+                    platform::message_box(Some(owner), &loc::tf("print.failed", &[&e]), true);
+                }
+            }
+        });
+    }
+
+    /// Ctrl+Alt+C: copy as a PNG file, for Explorer or an upload box.
+    pub(super) fn copy_as_file(&mut self) {
+        let Some(img) = self.flatten() else {
+            return;
+        };
+        let path = paths::temp_dir().join(clipboard_files::clip_file_name(&local_timestamp()));
+        let copied = save_to(&img, &path).is_ok()
+            && clipboard::set_files(Some(self.hwnd), &[path.as_path()]);
+        if copied {
+            self.leave(&img);
+            return;
+        }
+        let owner = self.hwnd;
+        run_later(move || platform::message_box(Some(owner), &loc::t("copyFile.failed"), true));
+    }
+
+    /// V: copy the area's size ("800x600") and say on the size chip whether it worked.
+    pub(super) fn copy_size(&mut self) {
+        let r = PixelRect::rounded(&self.selection);
+        let copied = clipboard::set_text(
+            Some(self.hwnd),
+            &output_action::size_text(r.width, r.height),
+        );
+        self.flash_size_note(loc::t(if copied {
+            "size.copied"
+        } else {
+            "size.copyFailed"
+        }));
+    }
+
+    /// Space: hide the toolbar to see what it covers, or bring it back below the area.
+    pub(super) fn toggle_toolbar(&mut self) {
+        self.toolbar_hidden = !self.toolbar_hidden;
+        if !self.toolbar_hidden {
+            self.place_toolbar();
+        }
+    }
+}
+
+/// Quick save: a time-stamped PNG in the save folder, reported in a balloon.
+fn quick_save(img: &BgraImage) {
+    let dir = PathBuf::from(app::settings().save_directory);
+    let path = dir.join(format!("{}.png", suggested_name()));
+    let (text, icon) = match save_to(img, &path) {
+        Ok(()) => (loc::tf("rec.saved", &[&path.display()]), BalloonIcon::Info),
+        Err(e) => (e, BalloonIcon::Error),
+    };
+    app::post(AppCommand::Balloon { text, icon });
 }

@@ -1,59 +1,79 @@
-//! The capture overlay (C# `CaptureOverlayWindow`): a topmost window over the whole
-//! virtual desktop showing the frozen screenshot. The user frames an area (dragging, or
-//! clicking a detected window), then annotates it and copies, saves or pins it.
+//! The capture overlay (C# `CaptureOverlayWindow`): a topmost window over the whole virtual
+//! desktop showing the frozen screenshot. The user frames an area (dragging, or clicking a
+//! detected window or UI element), then annotates it and copies, saves, prints or pins it.
 //!
 //! Overlay-local coordinates are physical pixels with the virtual desktop's top-left at the
 //! origin, so they index the screenshot directly. Annotations use them too: they stay glued
 //! to the screenshot content while the region is moved or resized.
+//!
+//! The C# partials map to files here: `Selecting.cs` → selecting.rs, `Region.cs` →
+//! region.rs, `Keyboard.cs` → keyboard.rs, `Tools.cs` → tools.rs, `History.cs` →
+//! history.rs, `Output.cs` → output.rs, the toolbar → toolbar.rs and options.rs, the
+//! annotations → editor/, `ElementDetector.cs` → detect.rs.
 
+mod compose;
+mod detect;
+mod dialogs;
 mod editor;
+mod history;
+mod keyboard;
+mod loupe;
+mod options;
 mod output;
+mod pointer;
+mod region;
 mod render;
+mod selecting;
 mod toolbar;
+mod tools;
+mod widgets;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use screenpaste_core::color::Color;
-use screenpaste_core::editor::axis_lock;
-use screenpaste_core::editor::handle_geometry;
-use screenpaste_core::editor::output_action::OutputAction;
-use screenpaste_core::editor::tool_defaults::ToolDefaults;
-use screenpaste_core::editor::tool_kind::ToolKind;
+use screenpaste_core::editor::tool_defaults::{self, ToolDefaults};
 use screenpaste_core::geom::{PixelRect, Point, Rect};
 use screenpaste_core::image::BgraImage;
-use screenpaste_core::input::key::{Key, ModifierKeys};
-use screenpaste_core::settings::loc;
+use screenpaste_core::rendering::cursor_alpha::CursorSnapshot;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, HTCLIENT, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW,
-    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW, SW_SHOW, SetCursor, SetForegroundWindow,
-    ShowWindow, WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DestroyWindow, HTCLIENT, KillTimer, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow,
+    WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_TIMER, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::PCWSTR;
 
 use self::editor::Editor;
-use self::toolbar::{Toolbar, ToolbarAction, ToolbarState};
-use crate::app::{self, AppCommand, CaptureMode};
+use self::history::Live;
+use self::keyboard::KeyState;
+use self::loupe::Loupe;
+use self::region::RegionDrag;
+use self::selecting::{Detect, Framing};
+use self::toolbar::Toolbar;
+use crate::app::{self, CaptureMode};
 use crate::gfx::annotations::AnnotationCache;
 use crate::gfx::surface::Surface;
 use crate::win::screen::{self, DetectedWindow};
-use crate::win::tray::BalloonIcon;
 use crate::win::window::{self, ClassSpec, CreateSpec, Handler, point_of};
-use crate::win::{self as platform, clipboard};
 
-/// A press that moves less than this is a click (picks the detected window).
-const CLICK_SLOP: f64 = 3.0;
-/// Handles of the region are this many px (at 100%) square, straddling its border.
-const HANDLE_SIZE: f64 = 8.0;
-/// The region is never resized smaller than this.
-const MIN_REGION: f64 = 1.0;
+/// The region's handles are this many px (at 100%) square, straddling its border.
+const HANDLE_SIZE: f64 = 12.0;
+/// The region is never resized smaller than this (C# `MinRegionSize`).
+const MIN_REGION: f64 = 20.0;
+/// How many custom colours the swatch rows keep (C# `MaxCustomColors`).
+const MAX_CUSTOM_COLORS: usize = 8;
+
+/// WM_TIMER ids.
+const TIMER_SIZE_NOTE: usize = 1;
+const TIMER_LOUPE_FLASH: usize = 2;
+const TIMER_TOOLTIP: usize = 3;
 
 const CLASS: ClassSpec = ClassSpec {
     arrow_cursor: false,
@@ -61,46 +81,63 @@ const CLASS: ClassSpec = ClassSpec {
 };
 
 /// Where the capture is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    /// Framing the area: hovering outlines a window, dragging frames a rectangle.
-    Selecting {
-        drag_start: Option<Point>,
-        hover: Option<Rect>,
-    },
+    /// Framing the area: hovering outlines a window or UI element, dragging frames a
+    /// rectangle.
+    Selecting,
     /// The area is chosen.
-    Editing { selection: Rect },
-}
-
-/// Adjusting the chosen region while editing (C# `CaptureOverlayWindow.Region.cs`).
-enum RegionDrag {
-    Move {
-        start: Rect,
-        grab: Point,
-    },
-    Resize {
-        handle: usize,
-        start: Rect,
-        grab: Point,
-    },
+    Editing,
 }
 
 pub(crate) struct Overlay {
     hwnd: HWND,
     /// The virtual desktop in screen coordinates (the overlay covers exactly this).
     screen: PixelRect,
+    /// The backdrop shown: this capture's screen, or a replayed snip (, / .).
     shot: Arc<BgraImage>,
+    /// The pointer of the backdrop shown.
+    shot_cursor: Option<CursorSnapshot>,
+    /// This capture's own screen and pointer (F5 renews the screen).
+    live: Live,
     windows: Vec<DetectedWindow>,
     mode: CaptureMode,
     phase: Phase,
+    /// The chosen area (editing), overlay-local, whole pixels.
+    selection: Rect,
+    /// The pointer, overlay-local.
     cursor: Point,
+    framing: Framing,
+    detect: Detect,
+    elements: Option<detect::ElementDetector>,
     surface: Option<Surface>,
     shot_bitmap: Option<(u64, ID2D1Bitmap)>,
+    cursor_bitmap: Option<(u64, ID2D1Bitmap)>,
     editor: Editor,
-    /// The tool defaults the capture started with; changed ones are saved on close.
+    /// The tool defaults the capture started with; what changed is saved on close.
     start_defaults: ToolDefaults,
+    custom_colors: Vec<Color>,
+    start_custom_colors: Vec<Color>,
     toolbar: Option<Toolbar>,
+    /// Space hid the toolbar.
+    toolbar_hidden: bool,
     region_drag: Option<RegionDrag>,
     cache: AnnotationCache,
+    keys: KeyState,
+    /// Space went down mid-drag and is still down: the drag moves the area.
+    space_held: bool,
+    guide_lines: bool,
+    show_cursor: bool,
+    loupe: Loupe,
+    /// A note after the size on the chip (a copied size, a new width ...), for a moment.
+    size_note: Option<String>,
+    closed: bool,
+}
+
+thread_local! {
+    /// The running overlay, for the app's command handling (dialogs.rs).
+    static CURRENT: RefCell<std::rc::Weak<RefCell<Overlay>>> =
+        const { RefCell::new(std::rc::Weak::new()) };
 }
 
 /// Bring a running capture to the front.
@@ -111,11 +148,20 @@ pub fn activate(hwnd: HWND) {
     }
 }
 
+/// Forget the snip history and the last areas (the tray's "clear snip history").
+pub fn clear_snip_history() {
+    history::clear();
+}
+
 /// Capture the screen and open the overlay over it.
 pub fn open(mode: CaptureMode, preset: Option<PixelRect>) -> Result<HWND, String> {
+    // The pointer first: the overlay's own cursor would otherwise be the one captured.
+    let pointer = crate::win::cursor::capture();
     let screen = screen::virtual_screen();
-    let shot = screen::capture(screen).ok_or_else(|| "screen capture failed".to_owned())?;
-    let windows = screen::enumerate_windows(None)
+    let shot = Arc::new(screen::capture(screen).ok_or_else(|| "screen capture failed".to_owned())?);
+    let windows: Vec<DetectedWindow> = screen::enumerate_windows(None);
+    let elements = detect::ElementDetector::start(&windows);
+    let local_windows = windows
         .into_iter()
         .map(|w| DetectedWindow {
             bounds: to_local_px(&w.bounds, &screen),
@@ -123,25 +169,49 @@ pub fn open(mode: CaptureMode, preset: Option<PixelRect>) -> Result<HWND, String
         })
         .collect();
     let (cx, cy) = screen::cursor_pos();
-    let defaults = ToolDefaults::from_settings(&app::settings());
+    let settings = app::settings();
+    let defaults = ToolDefaults::from_settings(&settings);
+    let custom_colors: Vec<Color> = settings
+        .custom_colors
+        .iter()
+        .filter_map(|hex| screenpaste_core::editor::color_text::parse(hex))
+        .take(MAX_CUSTOM_COLORS)
+        .collect();
     let overlay = Rc::new(RefCell::new(Overlay {
         hwnd: HWND::default(),
         screen,
-        shot: Arc::new(shot),
-        windows,
-        mode,
-        phase: Phase::Selecting {
-            drag_start: None,
-            hover: None,
+        shot: shot.clone(),
+        shot_cursor: pointer.clone(),
+        live: Live {
+            shot,
+            cursor: pointer,
         },
+        windows: local_windows,
+        mode,
+        phase: Phase::Selecting,
+        selection: Rect::EMPTY,
         cursor: Point::new((cx - screen.x) as f64, (cy - screen.y) as f64),
+        framing: Framing::default(),
+        detect: Detect::default(),
+        elements: Some(elements),
         surface: None,
         shot_bitmap: None,
+        cursor_bitmap: None,
         editor: Editor::new(defaults.clone()),
         start_defaults: defaults,
+        start_custom_colors: custom_colors.clone(),
+        custom_colors,
         toolbar: None,
+        toolbar_hidden: false,
         region_drag: None,
         cache: AnnotationCache::default(),
+        keys: KeyState::new(&settings),
+        space_held: false,
+        guide_lines: settings.snip_guide_lines,
+        show_cursor: settings.snip_show_cursor,
+        loupe: Loupe::default(),
+        size_note: None,
+        closed: false,
     }));
     let hwnd = window::create(
         &CreateSpec {
@@ -155,16 +225,19 @@ pub fn open(mode: CaptureMode, preset: Option<PixelRect>) -> Result<HWND, String
         overlay.clone(),
     )
     .map_err(|e| e.message())?;
+    CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&overlay));
     {
         let mut o = overlay.borrow_mut();
         o.hwnd = hwnd;
         o.surface = Some(Surface::new(hwnd));
+        crate::win::ime::enable(hwnd, false);
+        history::begin(&o.screen);
         match preset {
             Some(r) => {
-                let local = clip_to(&to_local_px(&r, &screen).to_rect(), &screen);
-                o.choose(local);
+                let local = history::fit_into(r.to_rect(), o.screen);
+                o.accept_region(local);
             }
-            None => o.update_hover(),
+            None => o.update_detect(),
         }
     }
     // SAFETY: showing and focusing our own window.
@@ -181,30 +254,23 @@ fn to_local_px(r: &PixelRect, screen: &PixelRect) -> PixelRect {
     PixelRect::new(r.x - screen.x, r.y - screen.y, r.width, r.height)
 }
 
-/// `r` clipped to the overlay.
-fn clip_to(r: &Rect, screen: &PixelRect) -> Rect {
-    let full = Rect::new(0.0, 0.0, screen.width as f64, screen.height as f64);
-    let c = r.intersect(&full);
-    if c.is_empty() { full } else { c }
+/// A rectangle snapped to whole pixels.
+fn snap(r: Rect) -> Rect {
+    PixelRect::rounded(&r).to_rect()
 }
 
-/// The handle of `region` under `p`, if any.
-fn handle_at(region: Rect, p: Point, size: f64) -> Option<usize> {
-    let tops = handle_geometry::place(region, size, false);
-    tops.iter().position(|t| {
-        Rect::new(t.x, t.y, size, size)
-            .inflate(2.0, 2.0)
-            .contains(p)
-    })
+/// Whether a mouse button is down right now.
+fn button_down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    // SAFETY: GetKeyState has no preconditions.
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk.0 as i32) < 0 }
 }
 
-fn load_cursor(id: PCWSTR) {
-    // SAFETY: loading and setting a system cursor.
-    unsafe {
-        if let Ok(c) = LoadCursorW(None, id) {
-            SetCursor(Some(c));
-        }
-    }
+fn left_button_down() -> bool {
+    button_down(VK_LBUTTON)
+}
+
+fn any_button_down() -> bool {
+    button_down(VK_LBUTTON) || button_down(VK_RBUTTON) || button_down(VK_MBUTTON)
 }
 
 impl Overlay {
@@ -215,6 +281,7 @@ impl Overlay {
         }
     }
 
+    /// The whole screenshot, overlay-local.
     fn bounds(&self) -> Rect {
         Rect::new(
             0.0,
@@ -233,434 +300,68 @@ impl Overlay {
         (HANDLE_SIZE * self.scale_at(region.center())).round()
     }
 
-    fn close(&mut self) {
-        self.editor.commit_text();
-        if self.editor.defaults != self.start_defaults {
-            let d = self.editor.defaults.clone();
-            app::update_settings(|s| d.write_to(s));
+    /// The pointer now, overlay-local (the OS cursor, which key nudges move too).
+    fn cursor_local(&self) -> Point {
+        let (x, y) = screen::cursor_pos();
+        Point::new((x - self.screen.x) as f64, (y - self.screen.y) as f64)
+    }
+
+    fn start_timer(&self, id: usize, ms: u32) {
+        // SAFETY: a timer on our own window; killed when it fires or the window goes.
+        unsafe {
+            SetTimer(Some(self.hwnd), id, ms, None);
         }
-        // SAFETY: destroying our own window; WM_DESTROY tells the app.
+    }
+
+    fn stop_timer(&self, id: usize) {
+        // SAFETY: killing our own timer (harmless when it is not running).
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), id);
+        }
+    }
+
+    /// Leave the capture. However it closes, the tools' settings (and custom colours) this
+    /// capture changed are saved, so the next one starts from here.
+    fn close(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        self.editor.commit_text();
+        self.persist_settings();
+        if let Some(e) = &self.elements {
+            e.cancel();
+        }
+        // Destroying the window from inside its own handler never reaches our WM_DESTROY
+        // (the handler is busy), so the app hears it here.
+        app::post(app::AppCommand::CaptureClosed);
+        // SAFETY: destroying our own window.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
     }
 
-    /// The window under the cursor while framing.
-    fn update_hover(&mut self) {
-        let (x, y) = (self.cursor.x as i32, self.cursor.y as i32);
-        let hover = screen::window_at(&self.windows, x, y)
-            .map(|w| clip_to(&w.bounds.to_rect(), &self.screen))
-            .or_else(|| {
-                // No window: the monitor under the cursor.
-                let m = screen::monitor_at(x + self.screen.x, y + self.screen.y);
-                Some(clip_to(
-                    &to_local_px(&m.bounds, &self.screen).to_rect(),
-                    &self.screen,
-                ))
-            });
-        if let Phase::Selecting {
-            hover: h,
-            drag_start: None,
-        } = &mut self.phase
-        {
-            *h = hover;
-        }
-    }
-
-    /// The area currently lit: the selection, the rectangle being dragged, or the window
-    /// under the cursor.
-    fn lit_rect(&self) -> Option<Rect> {
-        match &self.phase {
-            Phase::Editing { selection } => Some(*selection),
-            Phase::Selecting {
-                drag_start: Some(start),
-                ..
-            } => Some(Rect::from_points(*start, self.cursor)),
-            Phase::Selecting { hover, .. } => *hover,
-        }
-    }
-
-    fn selection(&self) -> Option<Rect> {
-        match self.phase {
-            Phase::Editing { selection } => Some(selection),
-            Phase::Selecting { .. } => None,
-        }
-    }
-
-    fn set_selection(&mut self, r: Rect) {
-        self.phase = Phase::Editing { selection: r };
-        self.relayout_toolbar();
-    }
-
-    fn relayout_toolbar(&mut self) {
-        let Some(sel) = self.selection() else {
-            self.toolbar = None;
-            return;
-        };
-        let m = screen::monitor_at(
-            sel.center().x as i32 + self.screen.x,
-            sel.center().y as i32 + self.screen.y,
-        );
-        let monitor = to_local_px(&m.bounds, &self.screen).to_rect();
-        self.toolbar = Some(Toolbar::layout(
-            sel,
-            monitor,
-            m.scale,
-            self.editor.tool_color(),
-        ));
-    }
-
-    /// The area is framed: act on it as the capture mode says.
-    fn choose(&mut self, selection: Rect) {
-        self.set_selection(selection);
-        match self.mode {
-            CaptureMode::Copy | CaptureMode::LastAreaCopy | CaptureMode::FullScreenCopy => {
-                self.output(OutputAction::Copy)
-            }
-            CaptureMode::Pin => self.output(OutputAction::Pin),
-            CaptureMode::CopyAndPin => self.output(OutputAction::CopyAndPin),
-            CaptureMode::Normal | CaptureMode::ActiveWindow | CaptureMode::ActiveScreen => {}
-        }
-    }
-
-    fn back_to_selecting(&mut self) {
-        self.editor.commit_text();
-        self.phase = Phase::Selecting {
-            drag_start: None,
-            hover: None,
-        };
-        self.toolbar = None;
-        self.update_hover();
-        self.invalidate();
-    }
-
-    // ------------------------------------------------------------- output ---
-
-    /// The framed pixels with the annotations drawn in.
-    fn result_image(&mut self) -> Option<BgraImage> {
-        self.editor.commit_text();
-        let sel = self.selection()?;
-        match output::compose(&self.shot, sel, &self.editor.annotations) {
-            Ok(img) => Some(img),
-            Err(e) => {
-                app::log_error(&format!("composing the capture failed: {}", e.message()));
-                self.shot.crop(PixelRect::rounded(&sel))
-            }
-        }
-    }
-
-    /// Copy, save or pin the result, then close.
-    fn output(&mut self, action: OutputAction) {
-        let Some(sel) = self.selection() else { return };
-        let Some(img) = self.result_image() else {
-            return;
-        };
-        let at = (
-            sel.x.round() as i32 + self.screen.x,
-            sel.y.round() as i32 + self.screen.y,
-        );
-        let screen_rect = PixelRect::new(at.0, at.1, img.width() as i32, img.height() as i32);
-        let copy = |img: &BgraImage, hwnd| {
-            clipboard::set_image(Some(hwnd), img);
-        };
-        match action {
-            OutputAction::None => return,
-            OutputAction::Copy => copy(&img, self.hwnd),
-            OutputAction::Pin => app::post(AppCommand::Pin {
-                image: Arc::new(img),
-                at,
-            }),
-            OutputAction::CopyAndPin => {
-                copy(&img, self.hwnd);
-                app::post(AppCommand::Pin {
-                    image: Arc::new(img),
-                    at,
-                });
-            }
-            OutputAction::Save | OutputAction::QuickSave => save_png(&img),
-        }
-        app::post(AppCommand::AreaSnipped(screen_rect));
-        self.close();
-    }
-
-    // ------------------------------------------------------------- pointer ---
-
-    fn on_mouse_move(&mut self, p: Point) {
-        self.cursor = p;
-        let shift = platform::modifiers().contains(ModifierKeys::SHIFT);
-        let ctrl = platform::modifiers().contains(ModifierKeys::CONTROL);
-        match &self.phase {
-            Phase::Selecting {
-                drag_start: None, ..
-            } => self.update_hover(),
-            Phase::Selecting { .. } => {}
-            Phase::Editing { .. } => {
-                if let Some(drag) = &self.region_drag {
-                    let bounds = self.bounds();
-                    let r = match *drag {
-                        RegionDrag::Move { start, grab } => {
-                            let (dx, dy) = if shift {
-                                axis_lock::apply(p.x - grab.x, p.y - grab.y)
-                            } else {
-                                (p.x - grab.x, p.y - grab.y)
-                            };
-                            handle_geometry::clamp_into(start.offset(dx, dy), bounds, MIN_REGION)
-                        }
-                        RegionDrag::Resize {
-                            handle,
-                            start,
-                            grab,
-                        } => {
-                            let (dx, dy) = (p.x - grab.x, p.y - grab.y);
-                            if ctrl {
-                                handle_geometry::drag_edges_symmetric(
-                                    start, handle, dx, dy, MIN_REGION, bounds,
-                                )
-                            } else {
-                                handle_geometry::drag_edges(
-                                    start, handle, dx, dy, MIN_REGION, bounds,
-                                )
-                            }
-                        }
-                    };
-                    self.set_selection(r);
-                } else if self.editor.drag.is_some() {
-                    self.editor.drag_to(p, shift);
-                } else if let Some(t) = &mut self.toolbar {
-                    t.set_hover(p);
-                }
-            }
-        }
-        self.invalidate();
-    }
-
-    fn on_left_down(&mut self, p: Point) {
-        self.cursor = p;
-        // SAFETY: capturing the mouse for our own window; released on button up.
-        unsafe {
-            SetCapture(self.hwnd);
-        }
-        let shift = platform::modifiers().contains(ModifierKeys::SHIFT);
-        match self.phase {
-            Phase::Selecting {
-                ref mut drag_start, ..
-            } => *drag_start = Some(p),
-            Phase::Editing { selection } => {
-                if let Some(action) = self
-                    .toolbar
-                    .as_ref()
-                    .and_then(|t| t.contains(p).then(|| t.hit(p)).flatten())
-                {
-                    self.on_toolbar(action);
-                } else if self.toolbar.as_ref().is_some_and(|t| t.contains(p)) {
-                    // the toolbar's own background: nothing
-                } else if let Some(handle) = handle_at(selection, p, self.handle_size(selection)) {
-                    self.editor.commit_text();
-                    self.region_drag = Some(RegionDrag::Resize {
-                        handle,
-                        start: selection,
-                        grab: p,
-                    });
-                } else if selection.contains(p) {
-                    let on_annotation = self.editor.annotation_at(p).is_some();
-                    if self.editor.tool == ToolKind::None && !on_annotation {
-                        self.editor.commit_text();
-                        self.editor.selected = None;
-                        self.region_drag = Some(RegionDrag::Move {
-                            start: selection,
-                            grab: p,
-                        });
-                    } else {
-                        self.editor.press(p, shift);
-                    }
-                }
-            }
-        }
-        self.invalidate();
-    }
-
-    fn on_left_up(&mut self, p: Point) {
-        self.cursor = p;
-        // SAFETY: releasing our own capture.
-        unsafe {
-            let _ = ReleaseCapture();
-        }
-        let shift = platform::modifiers().contains(ModifierKeys::SHIFT);
-        match &self.phase {
-            Phase::Selecting {
-                drag_start: Some(start),
-                hover,
-            } => {
-                let dragged = (p - *start).length() >= CLICK_SLOP;
-                let chosen = if dragged {
-                    Some(clip_to(&Rect::from_points(*start, p), &self.screen))
-                } else {
-                    *hover
-                };
-                match chosen.filter(|r| r.width >= 1.0 && r.height >= 1.0) {
-                    Some(selection) => self.choose(selection),
-                    None => {
-                        self.phase = Phase::Selecting {
-                            drag_start: None,
-                            hover: None,
-                        }
-                    }
-                }
-            }
-            Phase::Selecting { .. } => {}
-            Phase::Editing { selection } => {
-                let selection = *selection;
-                if self.region_drag.take().is_some() {
-                    self.relayout_toolbar();
-                } else if self.editor.drag.is_some() {
-                    self.editor.release(p, shift);
-                    if self.editor.tool == ToolKind::Magnify {
-                        self.editor.place_new_magnifier(selection);
-                    }
-                    self.editor.history.seal();
-                }
-            }
-        }
-        self.invalidate();
-    }
-
-    fn on_double_click(&mut self, p: Point) {
-        match self.phase {
-            Phase::Editing { selection }
-                if selection.contains(p) && self.editor.tool == ToolKind::None =>
-            {
-                let action =
-                    OutputAction::parse(&app::settings().double_click_action, OutputAction::Copy);
-                self.output(action);
-            }
-            Phase::Editing { .. } => self.on_left_down(p),
-            Phase::Selecting { .. } => self.on_left_down(p),
-        }
-    }
-
-    /// A right-click undoes the innermost thing in progress: the text, the selected
-    /// annotation, the tool, and finally the region (C# `RightClickPolicy`, simplified until
-    /// the ported policy is wired in).
-    fn on_right_up(&mut self) {
-        match self.phase {
-            Phase::Selecting {
-                drag_start: Some(_),
-                ..
-            } => {
-                self.phase = Phase::Selecting {
-                    drag_start: None,
-                    hover: None,
-                };
-                self.update_hover();
-            }
-            Phase::Selecting { .. } => {
-                self.close();
-                return;
-            }
-            Phase::Editing { .. } => {
-                if self.editor.text.is_some() {
-                    self.editor.commit_text();
-                } else if self.editor.selected.is_some() {
-                    self.editor.selected = None;
-                } else if self.editor.tool != ToolKind::None {
-                    self.editor.select_tool(self.editor.tool);
-                    self.relayout_toolbar();
-                } else {
-                    self.back_to_selecting();
-                }
-            }
-        }
-        self.invalidate();
-    }
-
-    fn on_toolbar(&mut self, action: ToolbarAction) {
-        match action {
-            ToolbarAction::Tool(tool) => {
-                self.editor.select_tool(tool);
-                self.relayout_toolbar();
-            }
-            ToolbarAction::Undo => self.editor.undo(),
-            ToolbarAction::Redo => self.editor.redo(),
-            ToolbarAction::Copy => self.output(OutputAction::Copy),
-            ToolbarAction::Save => self.output(OutputAction::QuickSave),
-            ToolbarAction::Pin => self.output(OutputAction::Pin),
-            ToolbarAction::Close => self.close(),
-            ToolbarAction::Color(c) => self.editor.set_tool_color(c),
-        }
-    }
-
-    // ------------------------------------------------------------ keyboard ---
-
-    fn on_key(&mut self, key: Key, modifiers: ModifierKeys) {
-        let ctrl = modifiers == ModifierKeys::CONTROL;
-        let ctrl_shift = modifiers == ModifierKeys::CONTROL | ModifierKeys::SHIFT;
-        let editing = matches!(self.phase, Phase::Editing { .. });
-        if editing && self.editor.text.is_some() {
-            match key {
-                Key::Escape => self.editor.commit_text(),
-                Key::Return if ctrl => self.editor.commit_text(),
-                _ => {}
-            }
-            self.invalidate();
+    /// Save what this capture changed, and only that, so it never puts back defaults the
+    /// Settings window set meanwhile (C# `PersistSettings`).
+    fn persist_settings(&self) {
+        let now = self.editor.defaults.clone();
+        let colors: Vec<String> = self
+            .custom_colors
+            .iter()
+            .map(|c| tool_defaults::hex(*c))
+            .collect();
+        if now == self.start_defaults && self.custom_colors == self.start_custom_colors {
             return;
         }
-        match key {
-            Key::Escape => self.close(),
-            Key::Return if editing => {
-                let action = OutputAction::parse(&app::settings().enter_action, OutputAction::Copy);
-                self.output(action);
+        let start = self.start_defaults.clone();
+        let colors_changed = self.custom_colors != self.start_custom_colors;
+        app::update_settings(move |s| {
+            let current = ToolDefaults::from_settings(s);
+            ToolDefaults::merge(&start, &now, &current).write_to(s);
+            if colors_changed {
+                s.custom_colors = colors;
             }
-            Key::C if editing && ctrl => self.output(OutputAction::Copy),
-            Key::T if editing && ctrl => self.output(OutputAction::Pin),
-            Key::S if editing && (ctrl || ctrl_shift) => self.output(OutputAction::QuickSave),
-            Key::Z if editing && ctrl => self.editor.undo(),
-            Key::Y if editing && ctrl => self.editor.redo(),
-            Key::Z if editing && ctrl_shift => self.editor.clear_all(),
-            Key::Delete if editing => {
-                self.editor.delete_selected();
-            }
-            _ => {}
-        }
-        self.invalidate();
-    }
-
-    fn on_char(&mut self, c: char) {
-        if self.editor.text.is_some() {
-            self.editor.type_char(c);
-            self.invalidate();
-        }
-    }
-
-    /// The cursor for where the pointer is.
-    fn set_cursor(&self) {
-        let p = self.cursor;
-        let Phase::Editing { selection } = self.phase else {
-            load_cursor(IDC_CROSS);
-            return;
-        };
-        if self.toolbar.as_ref().is_some_and(|t| t.contains(p)) {
-            load_cursor(IDC_ARROW);
-            return;
-        }
-        let handle = match &self.region_drag {
-            Some(RegionDrag::Resize { handle, .. }) => Some(*handle),
-            Some(RegionDrag::Move { .. }) => {
-                load_cursor(IDC_SIZEALL);
-                return;
-            }
-            None => handle_at(selection, p, self.handle_size(selection)),
-        };
-        let id = match handle {
-            Some(handle_geometry::NW | handle_geometry::SE) => IDC_SIZENWSE,
-            Some(handle_geometry::NE | handle_geometry::SW) => IDC_SIZENESW,
-            Some(handle_geometry::N | handle_geometry::S) => IDC_SIZENS,
-            Some(_) => IDC_SIZEWE,
-            None if selection.contains(p) && self.editor.annotation_at(p).is_some() => IDC_SIZEALL,
-            None if selection.contains(p) && self.editor.tool == ToolKind::Text => IDC_IBEAM,
-            None if selection.contains(p) && self.editor.tool == ToolKind::None => IDC_SIZEALL,
-            None => IDC_CROSS,
-        };
-        load_cursor(id);
+        });
     }
 
     fn paint(&mut self) {
@@ -681,31 +382,50 @@ impl Overlay {
         }
     }
 
-    /// What the toolbar shows right now.
-    fn toolbar_state(&self) -> ToolbarState {
-        ToolbarState {
-            tool: self.editor.tool,
-            can_undo: self.editor.history.can_undo(),
-            can_redo: self.editor.history.can_redo(),
-            color: self.editor.tool_color(),
-            next_number: self.editor.numbers.next(),
+    fn on_timer(&mut self, id: usize) {
+        self.stop_timer(id);
+        match id {
+            TIMER_SIZE_NOTE => self.size_note = None,
+            TIMER_LOUPE_FLASH => self.loupe.picked = false,
+            TIMER_TOOLTIP => {
+                if let Some(t) = &mut self.toolbar {
+                    t.show_tooltip();
+                }
+            }
+            _ => return,
+        }
+        self.invalidate();
+    }
+
+    /// Show `note` after the size on the chip for a moment (a copied size, a new width ...).
+    fn flash_size_note(&mut self, note: String) {
+        self.size_note = Some(note);
+        self.start_timer(TIMER_SIZE_NOTE, 1200);
+        self.invalidate();
+    }
+
+    /// The window lost the activation: a modifier tap or a held key ends there.
+    fn on_deactivated(&mut self) {
+        self.keys.taps.cancel();
+        self.space_held = false;
+        self.editor.commit_nudge();
+    }
+
+    /// The mouse capture went elsewhere mid-drag (Alt+Tab, another window taking it): the
+    /// drag is over.
+    fn on_capture_lost(&mut self) {
+        self.framing.pressed = false;
+        self.framing.dragging = false;
+        self.space_held = false;
+        self.region_drag = None;
+        if self.editor.drag.is_some() {
+            let p = self.cursor;
+            self.editor.release(p, false);
+        }
+        if let Some(t) = &mut self.toolbar {
+            t.end_drag();
         }
     }
-}
-
-/// Quick save: a time-stamped PNG in the save folder, reported in a balloon.
-fn save_png(img: &BgraImage) {
-    let dir = std::path::PathBuf::from(app::settings().save_directory);
-    let path = dir.join(format!("ScreenPaste_{}.png", app::file_stamp()));
-    let saved = std::fs::create_dir_all(&dir)
-        .map_err(|e| e.to_string())
-        .and_then(|_| crate::gfx::encode_png(img).map_err(|e| e.message()))
-        .and_then(|png| std::fs::write(&path, png).map_err(|e| e.to_string()));
-    let (text, icon) = match saved {
-        Ok(()) => (loc::tf("rec.saved", &[&path.display()]), BalloonIcon::Info),
-        Err(e) => (e, BalloonIcon::Error),
-    };
-    app::post(AppCommand::Balloon { text, icon });
 }
 
 impl Handler for Overlay {
@@ -727,34 +447,50 @@ impl Handler for Overlay {
                 return Some(LRESULT(1));
             }
             WM_MOUSEMOVE => self.on_mouse_move(local()),
-            WM_LBUTTONDOWN => self.on_left_down(local()),
+            WM_LBUTTONDOWN => self.on_left_down(local(), false),
+            WM_LBUTTONDBLCLK => self.on_left_down(local(), true),
             WM_LBUTTONUP => self.on_left_up(local()),
-            WM_LBUTTONDBLCLK => self.on_double_click(local()),
-            WM_RBUTTONUP => self.on_right_up(),
-            WM_MBUTTONUP => {
-                if let Phase::Editing { selection } = self.phase {
-                    if selection.contains(local()) {
-                        let action = OutputAction::parse(
-                            &app::settings().middle_click_action,
-                            OutputAction::Pin,
-                        );
-                        self.output(action);
-                    }
+            WM_RBUTTONDOWN => self.keys.taps.cancel(),
+            WM_RBUTTONUP => self.on_right_up(local()),
+            WM_MBUTTONDOWN => self.on_middle_down(local()),
+            WM_MOUSEWHEEL => self.on_wheel((wparam.0 >> 16) as u16 as i16 as i32),
+            WM_CAPTURECHANGED => self.on_capture_lost(),
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if !self.on_key_down(wparam.0 as u32, lparam) && msg == WM_SYSKEYDOWN {
+                    return None; // Alt+F4 and the like
                 }
             }
-            WM_KEYDOWN | WM_SYSKEYDOWN => {
-                self.on_key(Key::from_vk(wparam.0 as u32), platform::modifiers())
-            }
-            // Shift changes square / straight / 45° while dragging.
-            WM_KEYUP => self.on_mouse_move(self.cursor),
-            WM_CHAR => {
+            WM_KEYUP | WM_SYSKEYUP => self.on_key_up(wparam.0 as u32),
+            WM_CHAR | WM_SYSCHAR => {
                 if let Some(c) = char::from_u32(wparam.0 as u32) {
                     self.on_char(c);
                 }
             }
+            WM_IME_STARTCOMPOSITION => {
+                self.place_ime_window();
+                return None;
+            }
+            WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => self.on_deactivated(),
+            WM_TIMER => self.on_timer(wparam.0),
             // The overlay always covers the whole desktop: ignore the suggested rect.
             WM_DPICHANGED => return Some(LRESULT(0)),
-            WM_DESTROY => app::post(AppCommand::CaptureClosed),
+            // A resolution or monitor change invalidates the frozen screenshot while framing.
+            WM_DISPLAYCHANGE => {
+                if self.phase == Phase::Selecting {
+                    self.close();
+                }
+            }
+            WM_CLOSE => self.close(),
+            WM_DESTROY => {
+                if !self.closed {
+                    // Destroyed from outside (the app exiting).
+                    self.closed = true;
+                    if let Some(e) = &self.elements {
+                        e.cancel();
+                    }
+                    app::post(app::AppCommand::CaptureClosed);
+                }
+            }
             _ => return None,
         }
         Some(LRESULT(0))

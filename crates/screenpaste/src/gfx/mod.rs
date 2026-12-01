@@ -24,10 +24,10 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
-    GUID_WICPixelFormat32bppPBGRA, IWICBitmapFrameEncode, IWICImagingFactory,
-    WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom,
-    WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_ContainerFormatBmp, GUID_ContainerFormatJpeg,
+    GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA,
+    IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
+    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, IPropertyBag2};
 use windows::Win32::System::Com::{
@@ -98,14 +98,53 @@ fn straight_bgra(image: &BgraImage) -> Vec<u8> {
     out
 }
 
+/// The image file formats the app writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+    Bmp,
+}
+
+impl ImageFormat {
+    /// The format a file name asks for: JPEG for .jpg / .jpeg, BMP for .bmp, else PNG.
+    pub fn of_path(path: &Path) -> ImageFormat {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("jpg" | "jpeg") => ImageFormat::Jpeg,
+            Some("bmp") => ImageFormat::Bmp,
+            _ => ImageFormat::Png,
+        }
+    }
+
+    fn container(self) -> windows::core::GUID {
+        match self {
+            ImageFormat::Png => GUID_ContainerFormatPng,
+            ImageFormat::Jpeg => GUID_ContainerFormatJpeg,
+            ImageFormat::Bmp => GUID_ContainerFormatBmp,
+        }
+    }
+}
+
 /// Encode an image as PNG.
 pub fn encode_png(image: &BgraImage) -> Result<Vec<u8>> {
+    encode_image(image, ImageFormat::Png)
+}
+
+/// Encode an image as PNG, JPEG or BMP. JPEG and BMP get the pixels converted to their own
+/// formats by the encoder (the captures are opaque).
+pub fn encode_image(image: &BgraImage, format: ImageFormat) -> Result<Vec<u8>> {
     let factory = wic()?;
     let pixels = straight_bgra(image);
-    // SAFETY: WIC calls on objects created here; the HGLOBAL stream frees itself on release.
+    // SAFETY: WIC calls on objects created here; the HGLOBAL stream frees itself on release,
+    // and `pixels` outlives the source bitmap that reads it.
     unsafe {
         let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-        let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        let encoder = factory.CreateEncoder(&format.container(), std::ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
         let mut frame: Option<IWICBitmapFrameEncode> = None;
         let mut props: Option<IPropertyBag2> = None;
@@ -113,9 +152,29 @@ pub fn encode_png(image: &BgraImage) -> Result<Vec<u8>> {
         let frame = frame.ok_or_else(windows::core::Error::empty)?;
         frame.Initialize(props.as_ref())?;
         frame.SetSize(image.width(), image.height())?;
-        let mut format = GUID_WICPixelFormat32bppBGRA;
-        frame.SetPixelFormat(&mut format)?;
-        frame.WritePixels(image.height(), image.stride() as u32, &pixels)?;
+        let mut negotiated = GUID_WICPixelFormat32bppBGRA;
+        frame.SetPixelFormat(&mut negotiated)?;
+        if negotiated == GUID_WICPixelFormat32bppBGRA {
+            frame.WritePixels(image.height(), image.stride() as u32, &pixels)?;
+        } else {
+            let source = factory.CreateBitmapFromMemory(
+                image.width(),
+                image.height(),
+                &GUID_WICPixelFormat32bppBGRA,
+                image.stride() as u32,
+                &pixels,
+            )?;
+            let converter = factory.CreateFormatConverter()?;
+            converter.Initialize(
+                &source,
+                &negotiated,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )?;
+            frame.WriteSource(&converter, std::ptr::null())?;
+        }
         frame.Commit()?;
         encoder.Commit()?;
 
@@ -229,5 +288,19 @@ pub fn matrix_f(m: &Matrix) -> Matrix3x2 {
         m22: m.m22 as f32,
         m31: m.offset_x as f32,
         m32: m.offset_y as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_extension_picks_the_format() {
+        assert_eq!(ImageFormat::of_path(Path::new("a.JPG")), ImageFormat::Jpeg);
+        assert_eq!(ImageFormat::of_path(Path::new("a.jpeg")), ImageFormat::Jpeg);
+        assert_eq!(ImageFormat::of_path(Path::new("a.bmp")), ImageFormat::Bmp);
+        assert_eq!(ImageFormat::of_path(Path::new("a.png")), ImageFormat::Png);
+        assert_eq!(ImageFormat::of_path(Path::new("a")), ImageFormat::Png);
     }
 }

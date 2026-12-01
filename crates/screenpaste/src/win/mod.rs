@@ -2,7 +2,10 @@
 //! odds and ends (keyboard state, the system theme and language, the single-instance lock).
 
 pub mod clipboard;
+pub mod cursor;
+pub mod dialogs;
 pub mod hotkey;
+pub mod ime;
 pub mod paths;
 pub mod print;
 pub mod save_dialog;

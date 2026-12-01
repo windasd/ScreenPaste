@@ -1,293 +1,475 @@
-//! The capture toolbar (C# `BuildToolbar`): the tools, undo/redo and the outputs in one row
-//! under the region, and an options row for the current tool (its colour swatches). Drawn
-//! with Direct2D; the icons are Segoe MDL2 Assets glyphs, as in the C# app.
+//! The capture toolbar (C# `BuildToolbar`, `PositionToolbar`, the toolbar drag): the tools,
+//! undo/redo and the outputs in one row, and the options of the editing tool in a second
+//! (options.rs builds the rows). It sits under the region, right-aligned, above it when there
+//! is no room below, inside it as a last resort, and can be dragged by its empty chrome. The
+//! font list of the text options opens below it; hovering a button shows its tooltip with the
+//! key.
+
+use std::cell::RefCell;
 
 use screenpaste_core::color::Color;
-use screenpaste_core::editor::tool_kind::ToolKind;
-use screenpaste_core::geom::{Point, Rect};
+use screenpaste_core::geom::{Point, Rect, Vector};
+use screenpaste_core::input::key::Key;
 
-use crate::gfx::paint::{Font, Painter};
+use super::widgets::{Theme, ToolbarAction, Widget, draw_text_left};
+use crate::gfx::paint::{Font, Painter, measure_text, system_font_families};
 
-const BACK: Color = Color::from_argb(0xF2, 0x22, 0x22, 0x22);
-const HOVER: Color = Color::from_argb(0x33, 0xFF, 0xFF, 0xFF);
-const CHOSEN: Color = Color::from_argb(0x66, 0x3D, 0xA9, 0xFC);
-const ICON: Color = Color::WHITE;
-const DISABLED: Color = Color::from_argb(0x60, 0xFF, 0xFF, 0xFF);
-const SEPARATOR: Color = Color::from_argb(0x40, 0xFF, 0xFF, 0xFF);
-const ICON_FONT: &str = "Segoe MDL2 Assets";
+/// Rows of the font list shown at once.
+const FONT_ROWS: usize = 12;
+const FONT_ROW_H: f64 = 22.0;
+const FONT_LIST_W: f64 = 220.0;
 
-/// The swatches of the options row (C# palette order).
-pub(super) const PALETTE: [Color; 8] = [
-    Color::from_rgb(0xFF, 0x3B, 0x30),
-    Color::from_rgb(0xFF, 0x95, 0x00),
-    Color::from_rgb(0xFF, 0xEB, 0x3B),
-    Color::from_rgb(0x34, 0xC7, 0x59),
-    Color::from_rgb(0x00, 0x7A, 0xFF),
-    Color::from_rgb(0xAF, 0x52, 0xDE),
-    Color::from_rgb(0x00, 0x00, 0x00),
-    Color::from_rgb(0xFF, 0xFF, 0xFF),
-];
-
-/// What a toolbar click does.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum ToolbarAction {
-    Tool(ToolKind),
-    Undo,
-    Redo,
-    Copy,
-    Save,
-    Pin,
-    Close,
-    Color(Color),
+thread_local! {
+    /// The installed fonts, read once.
+    static FONTS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Item {
-    Button { action: ToolbarAction, glyph: char },
-    Separator,
-    Swatch(Color),
+fn fonts() -> Vec<String> {
+    FONTS.with(|f| {
+        f.borrow_mut()
+            .get_or_insert_with(system_font_families)
+            .clone()
+    })
 }
 
-/// The tools row, in the C# order.
-const ROW: [Item; 18] = [
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::MarkerPen),
-        glyph: '\u{E70F}',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Highlighter),
-        glyph: '\u{E891}',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Text),
-        glyph: '\u{E8D2}',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Shape),
-        glyph: '\u{E71A}',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Line),
-        glyph: '\u{E72A}',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Sticker),
-        glyph: '\u{E8B9}',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Blur),
-        glyph: '\u{E80A}',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Magnify),
-        glyph: '\u{E71E}',
-    },
-    // The number tool shows the next number instead of a glyph (drawn specially).
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Number),
-        glyph: '#',
-    },
-    Item::Button {
-        action: ToolbarAction::Tool(ToolKind::Eraser),
-        glyph: '\u{E75C}',
-    },
-    Item::Separator,
-    Item::Button {
-        action: ToolbarAction::Undo,
-        glyph: '\u{E7A7}',
-    },
-    Item::Button {
-        action: ToolbarAction::Redo,
-        glyph: '\u{E7A6}',
-    },
-    Item::Separator,
-    Item::Button {
-        action: ToolbarAction::Copy,
-        glyph: '\u{E8C8}',
-    },
-    Item::Button {
-        action: ToolbarAction::Save,
-        glyph: '\u{E74E}',
-    },
-    Item::Button {
-        action: ToolbarAction::Pin,
-        glyph: '\u{E840}',
-    },
-    Item::Button {
-        action: ToolbarAction::Close,
-        glyph: '\u{E711}',
-    },
-];
-
-/// What the toolbar shows besides its layout.
-pub(super) struct ToolbarState {
-    pub tool: ToolKind,
-    pub can_undo: bool,
-    pub can_redo: bool,
-    pub color: Option<Color>,
-    pub next_number: i32,
+/// The open font list.
+struct FontList {
+    rect: Rect,
+    fonts: Vec<String>,
+    first: usize,
+    current: Option<usize>,
+    hover: Option<usize>,
 }
 
-/// The laid-out toolbar.
+impl FontList {
+    fn row_rect(&self, i: usize, s: f64) -> Rect {
+        Rect::new(
+            self.rect.x,
+            self.rect.y + (i - self.first) as f64 * FONT_ROW_H * s,
+            self.rect.width,
+            FONT_ROW_H * s,
+        )
+    }
+
+    fn index_at(&self, p: Point, s: f64) -> Option<usize> {
+        if !self.rect.contains(p) {
+            return None;
+        }
+        let i = self.first + ((p.y - self.rect.y) / (FONT_ROW_H * s)) as usize;
+        (i < self.fonts.len()).then_some(i)
+    }
+
+    fn scroll(&mut self, rows: i32) {
+        let max = self.fonts.len().saturating_sub(FONT_ROWS);
+        self.first = (self.first as i64 + i64::from(rows)).clamp(0, max as i64) as usize;
+    }
+
+    fn reveal(&mut self, i: usize) {
+        if i < self.first {
+            self.first = i;
+        } else if i >= self.first + FONT_ROWS {
+            self.first = i + 1 - FONT_ROWS;
+        }
+    }
+}
+
+/// The laid-out toolbar and what the pointer is doing with it.
 pub(super) struct Toolbar {
     bounds: Rect,
-    items: Vec<(Rect, Item)>,
+    /// The monitor it is on (overlay-local), for the tooltip.
+    monitor: Rect,
+    items: Vec<(Rect, Widget)>,
     scale: f64,
-    pub hover: Option<usize>,
+    theme: Theme,
+    hover: Option<usize>,
+    tooltip: bool,
+    /// The slider being dragged (its item index).
+    slider: Option<usize>,
+    /// The grab offset while the toolbar is dragged by its chrome.
+    moving: Option<Vector>,
+    /// Where the user dragged it, kept until the region changes.
+    placed: Option<Point>,
+    fonts: Option<FontList>,
 }
 
 impl Toolbar {
-    /// Lay the toolbar out under `region` (right-aligned), above it when there is no room
-    /// below, inside it as a last resort; always within `monitor` (overlay-local).
-    pub fn layout(region: Rect, monitor: Rect, scale: f64, color: Option<Color>) -> Toolbar {
-        let button = (32.0 * scale).round();
-        let pad = (6.0 * scale).round();
-        let sep = (9.0 * scale).round();
-        let gap = (6.0 * scale).round();
-
-        let row_width: f64 = ROW
-            .iter()
-            .map(|i| {
-                if matches!(i, Item::Separator) {
-                    sep
-                } else {
-                    button
-                }
-            })
-            .sum::<f64>()
-            + 2.0 * pad;
-        let swatch = (22.0 * scale).round();
-        let options_width = PALETTE.len() as f64 * (swatch + pad) + pad;
-        let has_options = color.is_some();
-        let width = row_width.max(if has_options { options_width } else { 0.0 });
-        let height = button + 2.0 * pad + if has_options { swatch + pad } else { 0.0 };
-
-        let x = (region.right() - width).clamp(
-            monitor.left(),
-            (monitor.right() - width).max(monitor.left()),
-        );
-        let below = region.bottom() + gap;
-        let above = region.top() - gap - height;
-        let y = if below + height <= monitor.bottom() {
-            below
-        } else if above >= monitor.top() {
-            above
-        } else {
-            (region.bottom() - height - gap).max(monitor.top())
-        };
-
-        let bounds = Rect::new(x, y, width, height);
-        let mut items = Vec::new();
-        let mut cx = x + pad;
-        for item in ROW {
-            let w = if matches!(item, Item::Separator) {
-                sep
-            } else {
-                button
-            };
-            items.push((Rect::new(cx, y + pad, w, button), item));
-            cx += w;
-        }
-        if has_options {
-            let mut sx = x + pad;
-            let sy = y + pad + button + pad / 2.0;
-            for c in PALETTE {
-                items.push((Rect::new(sx, sy, swatch, swatch), Item::Swatch(c)));
-                sx += swatch + pad;
-            }
-        }
+    pub fn new() -> Toolbar {
         Toolbar {
-            bounds,
-            items,
-            scale,
+            bounds: Rect::EMPTY,
+            monitor: Rect::EMPTY,
+            items: Vec::new(),
+            scale: 1.0,
+            theme: Theme::current(),
             hover: None,
+            tooltip: false,
+            slider: None,
+            moving: None,
+            placed: None,
+            fonts: None,
         }
+    }
+
+    /// Lay `rows` out: under `region` (right-aligned), above it when there is no room below,
+    /// inside it as a last resort, always within `monitor` (overlay-local); or where the user
+    /// dragged it.
+    pub fn layout(&mut self, rows: &[Vec<Widget>], region: Rect, monitor: Rect, scale: f64) {
+        let s = scale;
+        let pad = (6.0 * s).round();
+        let row_gap = (6.0 * s).round();
+        let sizes: Vec<Vec<(f64, f64)>> = rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|w| {
+                        let (a, b) = w.size();
+                        ((a * s).round(), (b * s).round())
+                    })
+                    .collect()
+            })
+            .collect();
+        let row_w: Vec<f64> = sizes
+            .iter()
+            .map(|r| r.iter().map(|(w, _)| w).sum())
+            .collect();
+        let row_h: Vec<f64> = sizes
+            .iter()
+            .map(|r| r.iter().map(|(_, h)| *h).fold(0.0, f64::max))
+            .collect();
+        let width = row_w.iter().copied().fold(0.0, f64::max) + 2.0 * pad;
+        let height =
+            row_h.iter().sum::<f64>() + row_gap * (rows.len().saturating_sub(1)) as f64 + 2.0 * pad;
+
+        let origin = match self.placed {
+            Some(at) => clamp_into(at, width, height, monitor),
+            None => default_place(region, monitor, width, height, s),
+        };
+        self.bounds = Rect::new(origin.x, origin.y, width, height);
+        self.items.clear();
+        let mut y = origin.y + pad;
+        for ((row, size), h) in rows.iter().zip(&sizes).zip(&row_h) {
+            let mut x = origin.x + pad;
+            for (w, (cw, ch)) in row.iter().zip(size) {
+                self.items
+                    .push((Rect::new(x, y + (h - ch) / 2.0, *cw, *ch), w.clone()));
+                x += cw;
+            }
+            y += h + row_gap;
+        }
+        self.scale = s;
+        self.monitor = monitor;
+        self.theme = Theme::current();
+        if self.hover.is_some_and(|i| i >= self.items.len()) {
+            self.hover = None;
+        }
+        if self.slider.is_some_and(|i| i >= self.items.len()) {
+            self.slider = None;
+        }
+    }
+
+    /// Forget where the user dragged it (the region changed).
+    pub fn reset_place(&mut self) {
+        self.placed = None;
     }
 
     pub fn contains(&self, p: Point) -> bool {
-        self.bounds.contains(p)
+        self.bounds.contains(p) || self.fonts.as_ref().is_some_and(|f| f.rect.contains(p))
     }
 
     fn index_at(&self, p: Point) -> Option<usize> {
-        self.items
-            .iter()
-            .position(|(r, item)| !matches!(item, Item::Separator) && r.contains(p))
+        self.items.iter().position(|(r, _)| r.contains(p))
     }
 
-    /// Track the hovered item; true when it changed (repaint).
+    /// Whether the pointer is over a working control (a hand cursor) rather than chrome.
+    pub fn over_control(&self, p: Point) -> bool {
+        self.fonts.as_ref().is_some_and(|f| f.rect.contains(p))
+            || self
+                .index_at(p)
+                .is_some_and(|i| self.items[i].1.is_control())
+    }
+
+    /// Track the hovered control; true when it changed (the tooltip waits again).
     pub fn set_hover(&mut self, p: Point) -> bool {
-        let hover = self.index_at(p);
-        let changed = hover != self.hover;
-        self.hover = hover;
-        changed
-    }
-
-    pub fn hit(&self, p: Point) -> Option<ToolbarAction> {
-        match self.items.get(self.index_at(p)?)?.1 {
-            Item::Button { action, .. } => Some(action),
-            Item::Swatch(c) => Some(ToolbarAction::Color(c)),
-            Item::Separator => None,
+        if let Some(f) = &mut self.fonts {
+            f.hover = f.index_at(p, self.scale);
         }
+        let hover = self.index_at(p).filter(|&i| self.items[i].1.is_control());
+        let changed = hover != self.hover;
+        if changed {
+            self.hover = hover;
+            self.tooltip = false;
+        }
+        changed && hover.is_some()
     }
 
-    pub fn draw(&self, p: &Painter, state: &ToolbarState) {
-        p.fill_rounded(self.bounds, 6.0 * self.scale, BACK);
-        let icon_font = Font {
-            family: ICON_FONT,
-            size: 16.0 * self.scale,
-            bold: false,
-            italic: false,
-            strikethrough: false,
+    /// The hover lasted: show its tooltip.
+    pub fn show_tooltip(&mut self) {
+        self.tooltip = self.hover.is_some();
+    }
+
+    /// A press at `p`: what it does, if anything. A press on the chrome starts dragging the
+    /// toolbar, on a slider dragging its thumb.
+    pub fn press(&mut self, p: Point) -> Option<ToolbarAction> {
+        self.tooltip = false;
+        if let Some(f) = &self.fonts {
+            let picked = f.index_at(p, self.scale).map(|i| f.fonts[i].clone());
+            self.fonts = None;
+            return picked.map(ToolbarAction::Font);
+        }
+        let Some(i) = self.index_at(p) else {
+            self.moving = Some(self.bounds.top_left() - p);
+            return None;
         };
-        let number_font = Font::ui(14.0 * self.scale).bold();
-        for (i, (r, item)) in self.items.iter().enumerate() {
-            let hovered = self.hover == Some(i);
-            match *item {
-                Item::Separator => {
-                    let x = r.center().x.round() + 0.5;
-                    p.fill_rect(
-                        Rect::new(x, r.top() + r.height * 0.2, 1.0, r.height * 0.6),
-                        SEPARATOR,
-                    );
-                }
-                Item::Button { action, glyph } => {
-                    let chosen = matches!(action, ToolbarAction::Tool(t) if t == state.tool);
-                    let enabled = match action {
-                        ToolbarAction::Undo => state.can_undo,
-                        ToolbarAction::Redo => state.can_redo,
-                        _ => true,
-                    };
-                    if chosen {
-                        p.fill_rounded(*r, 4.0 * self.scale, CHOSEN);
-                    } else if hovered && enabled {
-                        p.fill_rounded(*r, 4.0 * self.scale, HOVER);
-                    }
-                    let color = if enabled { ICON } else { DISABLED };
-                    if action == ToolbarAction::Tool(ToolKind::Number) {
-                        p.text_centered(&state.next_number.to_string(), *r, &number_font, color);
-                    } else {
-                        p.text_centered(&glyph.to_string(), *r, &icon_font, color);
-                    }
-                }
-                Item::Swatch(c) => {
-                    p.fill_rounded(*r, 3.0 * self.scale, c);
-                    let ring = if state.color.map(|s| s.with_alpha(255)) == Some(c) {
-                        Color::from_rgb(0x3D, 0xA9, 0xFC)
-                    } else if hovered {
-                        Color::WHITE
-                    } else {
-                        Color::from_argb(0x66, 0xFF, 0xFF, 0xFF)
-                    };
-                    p.stroke_rounded(
-                        r.inflate(1.5, 1.5),
-                        4.0 * self.scale,
-                        ring,
-                        if ring.a == 0xFF { 2.0 } else { 1.0 },
-                    );
-                }
+        let (r, w) = &self.items[i];
+        match w {
+            Widget::Button {
+                action,
+                enabled: true,
+                ..
+            } => Some(action.clone()),
+            Widget::Swatch { color, .. } => Some(ToolbarAction::Color(*color)),
+            Widget::Slider { id, .. } => {
+                let value = w.slider_value(*r, self.scale, p.x)?;
+                self.slider = Some(i);
+                Some(ToolbarAction::Slider(*id, value))
+            }
+            Widget::Font(name) => {
+                let (r, name) = (*r, name.clone());
+                self.open_fonts(r, &name);
+                None
+            }
+            _ => {
+                self.moving = Some(self.bounds.top_left() - p);
+                None
             }
         }
     }
+
+    fn open_fonts(&mut self, anchor: Rect, current: &str) {
+        let s = self.scale;
+        let fonts = fonts();
+        let rows = fonts.len().min(FONT_ROWS) as f64;
+        let current = fonts.iter().position(|f| f.eq_ignore_ascii_case(current));
+        let height = rows * FONT_ROW_H * s;
+        let below = Rect::new(anchor.x, anchor.bottom() + 2.0, FONT_LIST_W * s, height);
+        let rect = if below.bottom() > self.bounds.bottom() + height && anchor.y - height > 0.0 {
+            Rect::new(anchor.x, anchor.y - height - 2.0, FONT_LIST_W * s, height)
+        } else {
+            below
+        };
+        let mut list = FontList {
+            rect,
+            fonts,
+            first: 0,
+            current,
+            hover: None,
+        };
+        if let Some(c) = current {
+            list.reveal(c);
+        }
+        self.fonts = Some(list);
+    }
+
+    pub fn drop_down_open(&self) -> bool {
+        self.fonts.is_some()
+    }
+
+    pub fn close_drop_down(&mut self) {
+        self.fonts = None;
+    }
+
+    /// A key while the font list is open: the arrows move through it, Enter takes the font,
+    /// Esc closes it.
+    pub fn drop_down_key(&mut self, key: Key) -> Option<ToolbarAction> {
+        let list = self.fonts.as_mut()?;
+        let last = list.fonts.len().saturating_sub(1);
+        let current = list.current.unwrap_or(0);
+        match key {
+            Key::Escape => self.fonts = None,
+            Key::Return => {
+                let font = list.current.and_then(|i| list.fonts.get(i).cloned());
+                self.fonts = None;
+                return font.map(ToolbarAction::Font);
+            }
+            Key::Up => list.current = Some(current.saturating_sub(1)),
+            Key::Down => list.current = Some((current + 1).min(last)),
+            Key::PageUp => list.current = Some(current.saturating_sub(FONT_ROWS)),
+            Key::PageDown => list.current = Some((current + FONT_ROWS).min(last)),
+            _ => return None,
+        }
+        if let Some(list) = &mut self.fonts {
+            if let Some(c) = list.current {
+                list.reveal(c);
+            }
+        }
+        None
+    }
+
+    /// A right-click: a custom swatch removes its colour.
+    pub fn right_click(&self, p: Point) -> Option<ToolbarAction> {
+        match &self.items[self.index_at(p)?].1 {
+            Widget::Swatch {
+                color,
+                custom: true,
+                ..
+            } => Some(ToolbarAction::RemoveCustomColor(*color)),
+            _ => None,
+        }
+    }
+
+    /// The wheel: the font list scrolls; a swatch (or the "+") steps the colour's opacity.
+    pub fn wheel(&mut self, p: Point, direction: i32) -> Option<ToolbarAction> {
+        if let Some(f) = &mut self.fonts {
+            if f.rect.contains(p) {
+                f.scroll(-3 * direction);
+                return None;
+            }
+        }
+        match &self.items[self.index_at(p)?].1 {
+            Widget::Swatch { .. }
+            | Widget::Button {
+                action: ToolbarAction::MoreColors,
+                ..
+            } => Some(ToolbarAction::OpacityStep(direction)),
+            _ => None,
+        }
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    /// The toolbar follows the pointer, by its chrome.
+    pub fn drag_to(&mut self, p: Point) {
+        let Some(grab) = self.moving else {
+            return;
+        };
+        let at = p + grab;
+        let delta = at - self.bounds.top_left();
+        let (dx, dy) = (delta.x.round(), delta.y.round());
+        self.bounds = self.bounds.offset(dx, dy);
+        for (r, _) in &mut self.items {
+            *r = r.offset(dx, dy);
+        }
+        self.placed = Some(self.bounds.top_left());
+    }
+
+    /// A slider is being dragged.
+    pub fn capturing(&self) -> bool {
+        self.slider.is_some()
+    }
+
+    /// The dragged slider's value at `p`.
+    pub fn slider_to(&mut self, p: Point) -> Option<ToolbarAction> {
+        let (r, w) = self.items.get(self.slider?)?;
+        let Widget::Slider { id, .. } = w else {
+            return None;
+        };
+        Some(ToolbarAction::Slider(
+            *id,
+            w.slider_value(*r, self.scale, p.x)?,
+        ))
+    }
+
+    /// The button came up: a slider or toolbar drag ends.
+    pub fn release(&mut self) {
+        self.slider = None;
+        self.moving = None;
+    }
+
+    /// The mouse capture was lost.
+    pub fn end_drag(&mut self) {
+        self.release();
+    }
+
+    pub fn draw(&self, p: &Painter) {
+        let s = self.scale;
+        let t = &self.theme;
+        p.fill_rounded(self.bounds, 6.0 * s, t.panel);
+        p.stroke_rounded(self.bounds.inflate(-0.5, -0.5), 6.0 * s, t.border, 1.0);
+        for (i, (r, w)) in self.items.iter().enumerate() {
+            w.draw(p, *r, s, t, self.hover == Some(i) || self.slider == Some(i));
+        }
+        if let Some(f) = &self.fonts {
+            self.draw_fonts(p, f);
+        } else if self.tooltip {
+            self.draw_tooltip(p);
+        }
+    }
+
+    fn draw_fonts(&self, p: &Painter, f: &FontList) {
+        let s = self.scale;
+        let t = &self.theme;
+        p.fill_rect(f.rect, t.panel.with_alpha(0xFF));
+        p.stroke_rect(f.rect.inflate(-0.5, -0.5), t.border, 1.0);
+        p.push_clip(f.rect);
+        let end = (f.first + FONT_ROWS).min(f.fonts.len());
+        for i in f.first..end {
+            let r = f.row_rect(i, s);
+            if f.current == Some(i) {
+                p.fill_rect(r, t.active);
+            } else if f.hover == Some(i) {
+                p.fill_rect(r, t.hover);
+            }
+            let font = Font {
+                family: &f.fonts[i],
+                size: 13.0 * s,
+                bold: false,
+                italic: false,
+                strikethrough: false,
+            };
+            draw_text_left(p, &f.fonts[i], r.inflate(-6.0 * s, 0.0), &font, t.fg);
+        }
+        p.pop_clip();
+    }
+
+    fn draw_tooltip(&self, p: &Painter) {
+        let Some((r, w)) = self.hover.and_then(|i| self.items.get(i)) else {
+            return;
+        };
+        let Some(tip) = w.tip() else {
+            return;
+        };
+        let s = self.scale;
+        let font = Font::ui(12.0 * s);
+        let size = measure_text(tip, &font);
+        let (w, h) = (size.width + 12.0 * s, size.height + 6.0 * s);
+        let mut y = self.bounds.bottom() + 4.0 * s;
+        if y + h > self.monitor.bottom() {
+            y = self.bounds.top() - h - 4.0 * s;
+        }
+        let x = r.x.min(self.monitor.right() - w).max(self.monitor.left());
+        let box_ = Rect::new(x.round(), y.round(), w, h);
+        p.fill_rounded(box_, 3.0 * s, Color::from_argb(0xF0, 0x30, 0x30, 0x30));
+        p.stroke_rounded(box_.inflate(-0.5, -0.5), 3.0 * s, self.theme.border, 1.0);
+        p.text_centered(tip, box_, &font, Color::WHITE);
+    }
+}
+
+/// The C# placement: right-aligned under the region, above it when there is no room below,
+/// inside it at the bottom as a last resort; held on the monitor, on whole pixels.
+fn default_place(region: Rect, monitor: Rect, width: f64, height: f64, s: f64) -> Point {
+    let gap = 8.0 * s;
+    let x = region.right() - width;
+    let mut y = region.bottom() + gap;
+    if y + height > monitor.bottom() {
+        y = region.top() - height - gap; // above
+    }
+    if y < monitor.top() + 4.0 {
+        y = (region.bottom() - height - gap).max(monitor.top() + 4.0); // inside, bottom
+    }
+    clamp_into(Point::new(x, y), width, height, monitor)
+}
+
+fn clamp_into(at: Point, width: f64, height: f64, monitor: Rect) -> Point {
+    let x = at.x.clamp(
+        monitor.left() + 4.0,
+        (monitor.right() - width - 4.0).max(monitor.left() + 4.0),
+    );
+    let y = at.y.clamp(
+        monitor.top() + 4.0,
+        (monitor.bottom() - height - 4.0).max(monitor.top() + 4.0),
+    );
+    Point::new(x.round(), y.round())
 }
 
 #[cfg(test)]
@@ -299,41 +481,40 @@ mod tests {
     #[test]
     fn sits_under_the_region_right_aligned() {
         let region = Rect::new(800.0, 100.0, 900.0, 400.0);
-        let t = Toolbar::layout(region, MONITOR, 1.0, None);
-        assert_eq!(t.bounds.right(), region.right());
-        assert!(t.bounds.top() > region.bottom());
+        let at = default_place(region, MONITOR, 600.0, 80.0, 1.0);
+        assert_eq!(at.x + 600.0, region.right());
+        assert!(at.y > region.bottom());
     }
 
     #[test]
     fn goes_above_when_there_is_no_room_below() {
         let region = Rect::new(100.0, 600.0, 900.0, 470.0);
-        let t = Toolbar::layout(region, MONITOR, 1.0, Some(PALETTE[0]));
-        assert!(t.bounds.bottom() < region.top());
+        let at = default_place(region, MONITOR, 600.0, 80.0, 1.0);
+        assert!(at.y + 80.0 < region.top());
     }
 
     #[test]
-    fn stays_on_the_monitor() {
+    fn tucks_inside_when_neither_fits_and_stays_on_the_monitor() {
         let region = Rect::new(0.0, 0.0, 100.0, 1080.0);
-        let t = Toolbar::layout(region, MONITOR, 1.0, None);
-        assert!(t.bounds.left() >= 0.0 && t.bounds.right() <= MONITOR.right());
-        assert!(t.bounds.bottom() <= MONITOR.bottom());
+        let at = default_place(region, MONITOR, 600.0, 80.0, 1.0);
+        assert!(at.x >= 4.0 && at.x + 600.0 <= MONITOR.right());
+        assert!(at.y + 80.0 <= MONITOR.bottom());
     }
 
     #[test]
-    fn hits_buttons_and_swatches() {
-        let region = Rect::new(800.0, 100.0, 900.0, 400.0);
-        let t = Toolbar::layout(region, MONITOR, 1.0, Some(PALETTE[0]));
-        let first = t.items[0].0.center();
-        assert_eq!(t.hit(first), Some(ToolbarAction::Tool(ToolKind::MarkerPen)));
-        let swatch = t
-            .items
-            .iter()
-            .find(|(_, i)| matches!(i, Item::Swatch(_)))
-            .map(|(r, _)| r.center());
-        assert_eq!(
-            swatch.and_then(|s| t.hit(s)),
-            Some(ToolbarAction::Color(PALETTE[0]))
-        );
-        assert_eq!(t.hit(Point::new(0.0, 0.0)), None);
+    fn the_font_list_scrolls_within_its_fonts() {
+        let mut list = FontList {
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            fonts: (0..30).map(|i| i.to_string()).collect(),
+            first: 0,
+            current: None,
+            hover: None,
+        };
+        list.scroll(-3);
+        assert_eq!(list.first, 0);
+        list.scroll(100);
+        assert_eq!(list.first, 30 - FONT_ROWS);
+        list.reveal(2);
+        assert_eq!(list.first, 2);
     }
 }

@@ -105,6 +105,9 @@ pub enum AppCommand {
     TrayReAdd,
     /// A pin's modal work (its menu, save and print dialogs, messages) or the global Esc.
     PinTask(crate::pin::PinTask),
+    /// Run a task from the command handling, where modal UI is safe (a window's dialogs:
+    /// the capture overlay's save, print, colour and confirmation dialogs).
+    Run(Box<dyn FnOnce()>),
 }
 
 thread_local! {
@@ -271,6 +274,7 @@ impl App {
             }
             AppCommand::ClearSnipHistory => {
                 self.last_area = None;
+                crate::overlay::clear_snip_history();
                 tray::balloon(
                     self.hwnd,
                     "ScreenPaste",
@@ -290,6 +294,7 @@ impl App {
             AppCommand::TrayReAdd => {
                 tray::add(self.hwnd, WM_APP_TRAY, &self.tray_tip());
             }
+            AppCommand::Run(task) => task(),
             AppCommand::PinTask(task) => crate::pin::run_task(task),
             // Ported later: region recording, the custom snip dialog and the settings windows.
             AppCommand::ToggleRecord => crate::recording::toggle(),

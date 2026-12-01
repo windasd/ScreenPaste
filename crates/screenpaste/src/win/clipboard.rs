@@ -453,6 +453,23 @@ impl ImageDecoder for WicDecoder {
     }
 }
 
+/// What the clipboard holds for pasting into a capture: an image (a sticker) or text.
+pub enum ClipContent {
+    Image(BgraImage),
+    Text(String),
+}
+
+/// Read the clipboard for a capture's paste: an image, else its text (a colour value is
+/// just text here). `_owner` is kept for symmetry with the setters.
+pub fn read(_owner: Option<HWND>) -> Option<ClipContent> {
+    match read_pin(|_| None)? {
+        ClipboardPin::Image(img) => Some(ClipContent::Image((*img).clone())),
+        ClipboardPin::Text(text) | ClipboardPin::Color { text, .. } => {
+            Some(ClipContent::Text(text))
+        }
+    }
+}
+
 /// What the clipboard holds as a pin (`clipboard_pin_source::resolve`), or `None`: nothing
 /// a pin can show, or the clipboard stayed locked. `parse_color` reads a colour value.
 pub fn read_pin(parse_color: impl Fn(&str) -> Option<Color>) -> Option<ClipboardPin> {
