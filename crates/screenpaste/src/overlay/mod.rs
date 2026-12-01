@@ -123,6 +123,8 @@ pub(crate) struct Overlay {
     toolbar_hidden: bool,
     region_drag: Option<RegionDrag>,
     cache: AnnotationCache,
+    /// What the blurs and magnifiers sample, kept until the next edit.
+    sampled: Option<compose::Sampled>,
     keys: KeyState,
     /// Space went down mid-drag and is still down: the drag moves the area.
     space_held: bool,
@@ -205,6 +207,7 @@ pub fn open(mode: CaptureMode, preset: Option<PixelRect>) -> Result<HWND, String
         toolbar_hidden: false,
         region_drag: None,
         cache: AnnotationCache::default(),
+        sampled: None,
         keys: KeyState::new(&settings),
         space_held: false,
         guide_lines: settings.snip_guide_lines,

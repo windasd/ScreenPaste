@@ -137,6 +137,7 @@ impl Overlay {
         self.shot_cursor = cursor;
         self.shot_bitmap = None;
         self.cursor_bitmap = None;
+        self.sampled = None;
         self.cache.clear();
         self.invalidate();
     }

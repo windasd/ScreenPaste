@@ -96,12 +96,37 @@ fn draw_region(o: &Overlay, p: &Painter) {
 /// text being typed with its box and caret.
 fn draw_annotations(o: &mut Overlay, p: &Painter, generation: u64, bmp: &ID2D1Bitmap) {
     let shift = crate::win::modifiers().contains(ModifierKeys::SHIFT);
-    let scene = Scene {
-        source: &o.shot,
+    // What the blurs and magnifiers sample, kept until the next edit.
+    let sampled = o.sampled().map(|s| {
+        let bitmap = match (&s.with_blur, &s.bitmap) {
+            (Some(_), Some((g, b))) if *g == generation => Some(b.clone()),
+            (Some(img), _) => bitmap_of(p.target(), img).ok().inspect(|b| {
+                s.bitmap = Some((generation, b.clone()));
+            }),
+            (None, _) => None,
+        };
+        (s.below.clone(), bitmap, s.key())
+    });
+    let scene = Scene::bare(&o.shot, bmp);
+    let sampling = sampled.as_ref().map(|(below, with_blur, key)| Scene {
+        source: below,
         source_bitmap: bmp,
-    };
+        magnify_bitmap: with_blur.as_ref(),
+        source_key: *key,
+    });
     p.push_clip(o.selection);
-    o.cache.draw_all(p, generation, &scene, &o.editor.doc.list);
+    o.cache.begin(generation);
+    for a in &o.editor.doc.list {
+        let samples = matches!(
+            a.kind,
+            AnnotationKind::Blur { .. } | AnnotationKind::Magnify { .. }
+        );
+        let scene = match &sampling {
+            Some(s) if samples => s,
+            _ => &scene,
+        };
+        o.cache.draw(p, scene, a);
+    }
     match o.editor.frame_preview(shift) {
         Some(Ok(preview)) => o.cache.draw(p, &scene, &preview),
         Some(Err(frame)) => {

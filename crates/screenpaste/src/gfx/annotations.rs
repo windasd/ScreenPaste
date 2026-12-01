@@ -27,10 +27,28 @@ use windows_numerics::Matrix3x2;
 use super::paint::{self, Font, Painter, layout_text};
 use super::{bitmap_of, d2d, point_f, rect_f};
 
-/// The pixels the annotations draw over: the screenshot, and its bitmap on the target.
+/// The pixels the annotations sample (C# `Compositor`'s layers): a blur blurs `source` (the
+/// screenshot, or what lies beneath the blur layer, annotations included); a magnifier
+/// enlarges `source_bitmap` (the bare screenshot), or `magnify_bitmap` (everything beneath the
+/// magnifier layer, blurs included) when it includes the annotations.
 pub struct Scene<'a> {
     pub source: &'a BgraImage,
     pub source_bitmap: &'a ID2D1Bitmap,
+    pub magnify_bitmap: Option<&'a ID2D1Bitmap>,
+    /// Changes whenever `source` does, so derived bitmaps (blurs) are made again.
+    pub source_key: u64,
+}
+
+impl<'a> Scene<'a> {
+    /// The bare screenshot, sampled by every annotation.
+    pub fn bare(source: &'a BgraImage, source_bitmap: &'a ID2D1Bitmap) -> Scene<'a> {
+        Scene {
+            source,
+            source_bitmap,
+            magnify_bitmap: None,
+            source_key: 0,
+        }
+    }
 }
 
 /// Bitmaps derived from annotations (blurred regions, stickers), uploaded once per render
@@ -42,11 +60,12 @@ pub struct AnnotationCache {
 }
 
 /// A hash of what a derived bitmap depends on.
-fn content_key(kind: &AnnotationKind) -> u64 {
+fn content_key(kind: &AnnotationKind, source_key: u64) -> u64 {
     let mut h = DefaultHasher::new();
     match kind {
         AnnotationKind::Blur { frame, spec } => {
             format!("{frame:?}{spec:?}").hash(&mut h);
+            source_key.hash(&mut h);
         }
         AnnotationKind::Sticker { image, .. } => {
             (std::sync::Arc::as_ptr(image) as usize).hash(&mut h);
@@ -72,9 +91,10 @@ impl AnnotationCache {
         &mut self,
         p: &Painter,
         a: &Annotation,
+        source_key: u64,
         make: impl FnOnce() -> Option<BgraImage>,
     ) -> Option<ID2D1Bitmap> {
-        let key = content_key(&a.kind);
+        let key = content_key(&a.kind, source_key);
         if let Some((k, bmp)) = self.bitmaps.get(&a.id) {
             if *k == key {
                 return Some(bmp.clone());
@@ -85,6 +105,14 @@ impl AnnotationCache {
         Some(bmp)
     }
 
+    /// Start a frame on the render target of `generation`: bitmaps of an older target go.
+    pub fn begin(&mut self, generation: u64) {
+        if generation != self.generation {
+            self.bitmaps.clear();
+            self.generation = generation;
+        }
+    }
+
     /// Draw `list` in order (later on top).
     pub fn draw_all(
         &mut self,
@@ -93,10 +121,7 @@ impl AnnotationCache {
         scene: &Scene<'_>,
         list: &[Annotation],
     ) {
-        if generation != self.generation {
-            self.bitmaps.clear();
-            self.generation = generation;
-        }
+        self.begin(generation);
         for a in list {
             self.draw(p, scene, a);
         }
@@ -169,7 +194,7 @@ impl AnnotationCache {
             }
             AnnotationKind::Sticker { frame, image } => {
                 let image = image.clone();
-                if let Some(bmp) = self.derived(p, a, || Some((*image).clone())) {
+                if let Some(bmp) = self.derived(p, a, 0, || Some((*image).clone())) {
                     p.bitmap(&bmp, *frame, None, 1.0, true);
                 }
             }
@@ -179,9 +204,9 @@ impl AnnotationCache {
                     return;
                 }
                 let spec = *spec;
-                if let Some(bmp) =
-                    self.derived(p, a, || Some(blur::region(scene.source, area, spec)))
-                {
+                if let Some(bmp) = self.derived(p, a, scene.source_key, || {
+                    Some(blur::region(scene.source, area, spec))
+                }) {
                     p.bitmap(&bmp, area.to_rect(), None, 1.0, true);
                 }
             }
@@ -280,6 +305,10 @@ fn draw_magnifier(p: &Painter, scene: &Scene<'_>, view_origin: Point, spec: &Mag
         return;
     };
     let src = magnify_geometry::sample_area(spec).to_rect();
+    let source = match scene.magnify_bitmap {
+        Some(composite) if spec.include_annotations => composite,
+        _ => scene.source_bitmap,
+    };
     let params = D2D1_LAYER_PARAMETERS {
         contentBounds: D2D_RECT_F {
             left: f32::MIN,
@@ -299,7 +328,7 @@ fn draw_magnifier(p: &Painter, scene: &Scene<'_>, view_origin: Point, spec: &Mag
     unsafe {
         p.target().PushLayer(&params, None);
         p.fill_rect(view, Color::BLACK);
-        p.bitmap(scene.source_bitmap, view, Some(src), 1.0, spec.smooth);
+        p.bitmap(source, view, Some(src), 1.0, spec.smooth);
         p.target().PopLayer();
         drop(std::mem::ManuallyDrop::into_inner(params.geometricMask));
         drop(std::mem::ManuallyDrop::into_inner(params.opacityBrush));
