@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/screenpaste-core", "crates/screenpaste"]
+
+[workspace.package]
+version = "1.10.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["taida957789"]
+repository = "https://github.com/taida957789/ScreenPaste"
+
+[workspace.dependencies]
+screenpaste-core = { path = "crates/screenpaste-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

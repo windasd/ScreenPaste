@@ -23,3 +23,6 @@ src/ScreenPaste/ffmpeg/
 # OS
 Thumbs.db
 .DS_Store
+
+# Rust build output
+/target/
