@@ -1,0 +1,60 @@
+# Builds and tests the Rust port (crates/) on Windows. The C# release pipeline is
+# release.yml; this one only checks the Rust workspace and keeps the built exe as an artifact.
+name: Rust
+
+on:
+  push:
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/rust.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add rustfmt clippy
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Core lints are errors
+        run: cargo clippy -p screenpaste-core --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build release exe
+        run: cargo build --release -p screenpaste --locked
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenPaste-rust-win-x64
+          path: target/release/ScreenPaste.exe
