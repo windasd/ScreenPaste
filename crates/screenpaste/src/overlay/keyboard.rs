@@ -33,8 +33,6 @@ pub(super) struct KeyState {
     /// The user's keys, read once per capture (they also label the toolbar's tooltips).
     pub map: ShortcutMap,
     pub taps: ModifierTapTracker,
-    /// A key held with Alt ran a command since Alt went down.
-    alt_chord_ran: bool,
     /// The last key down ran a command: the character it types is not a key of its own.
     swallow_char: bool,
     /// The last key down was an auto-repeat (its typed character too).
@@ -50,7 +48,6 @@ impl KeyState {
         KeyState {
             map: ShortcutMap::from_settings(settings),
             taps: ModifierTapTracker::new(),
-            alt_chord_ran: false,
             swallow_char: false,
             repeating: false,
             nudge_repeat: 0,
@@ -107,9 +104,6 @@ impl Overlay {
         self.keys.repeating = is_repeat;
         let modifiers = platform::modifiers();
         self.keys.taps.key_down(key, modifiers, any_button_down());
-        if is_alt(key) && !is_repeat {
-            self.keys.alt_chord_ran = false;
-        }
         if self.toolbar.as_ref().is_some_and(|t| t.drop_down_open()) {
             // The font list takes the arrows, Enter and Esc.
             let action = self.toolbar.as_mut().and_then(|t| t.drop_down_key(key));
@@ -144,10 +138,9 @@ impl Overlay {
             }
         }
         self.keys.swallow_char = handled;
-        if handled && modifiers.contains(ModifierKeys::ALT) {
-            self.keys.alt_chord_ran = true;
-        }
         self.refresh();
+        // Alt itself is always taken: its release must never put the window in menu mode
+        // (WM_SYSKEYUP is handled for the same reason).
         handled || is_alt(key)
     }
 
@@ -165,9 +158,6 @@ impl Overlay {
             self.editor.commit_nudge(); // a held move key's moves: one undo step
         }
         let tapped = self.keys.taps.key_up(key);
-        if is_alt(key) {
-            self.keys.alt_chord_ran = false;
-        }
         // A held key's restyles (1 / 2, Tab) end as one undo step.
         self.editor.history.seal();
         if tapped != ModifierKeys::NONE {
